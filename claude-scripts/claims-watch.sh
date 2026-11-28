@@ -93,11 +93,11 @@
 # mirror, so this script goes public and the rule table does not: the rules
 # name private repos. Do not widen the file map.
 #
-# THE PITCH-BLOCK RULE (the same rule lives in six copies: {portfolio-site}
+# THE PITCH-BLOCK RULE (the same rule lives in seven copies: {portfolio-site}
 # scripts/build-inventory.mjs parsePitch, ~/.claude/scripts/sync-repo-about.sh
-# read_frontmatter, ~/Dev/mac-setup/tests/run.sh, my-budget-app and my-fitness-app
-# scripts/publish-public.sh strip_pitch, and this file read_pitch; change one,
-# change all six):
+# read_frontmatter, ~/Dev/mac-setup/tests/run.sh, my-budget-app, my-fitness-app and
+# la-table scripts/publish-public.sh strip_pitch (byte-identical, one pinned
+# sha256), and this file read_pitch; change one, change all seven):
 #   - "Normalised" means: a trailing \r stripped, then surrounding spaces and
 #     tabs trimmed. A leading UTF-8 byte-order mark on line 1 is ignored.
 #   - Line 1, normalised, is exactly `<!-- portfolio` (comment form) or `---`

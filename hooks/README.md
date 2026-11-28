@@ -103,6 +103,12 @@ jq -s '.[0] * .[1]' ~/.claude/settings.json claude-code-setup/hooks/settings.hoo
 
 Either way, the registration assumes the path convention `~/.claude/hooks/<name>/hook.sh` — if you copied the scripts somewhere else, the `command` fields need updating to match.
 
+**`stop-tests` is not in `settings.hooks.json`.** It takes the repository's test command as its argument, so each repository registers it in its own `.claude/settings.json`:
+
+```json
+{ "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "~/.claude/hooks/stop-tests/hook.sh npm test", "timeout": 120 } ] } ] } }
+```
+
 ## Requirements
 
 - **`jq`** — all four hooks read the tool-call JSON on stdin with it. It ships as `/usr/bin/jq` on macOS 15 and later; on older macOS or elsewhere, `brew install jq` or use your package manager. `secret-scan` does not guess without it: it prints a reason to stderr and exits 2, so every write is refused until `jq` is found on `PATH`.

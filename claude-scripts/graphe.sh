@@ -36,7 +36,11 @@
 # run's (its `.exit` equals the raw rc); otherwise it is « journal non écrit »,
 # never a stale line from an earlier run.
 #
-# Test overrides: GRAPHE_DRIVE, GRAPHE_ETAT, GRAPHE_COFFRE, GRAPHE_TOOL, GRAPHE_NOTIFIER,
+# After a run that built and published the graph, it chains fils-publish.sh, which
+# refreshes the threads graph of {portfolio-site-url}/lettre/ and pushes it when it changed
+# (see that script's header; the gate is at the end of this one).
+#
+# Test overrides: GRAPHE_DRIVE, GRAPHE_ETAT, GRAPHE_COFFRE, GRAPHE_TOOL, GRAPHE_NOTIFIER, GRAPHE_FILS,
 # GRAPHE_OPTIONS (extra graphe.py arguments, appended word-split; e.g.
 # "--sans-publier --sans-extraire" for a run that publishes nothing).
 #
@@ -54,6 +58,7 @@ ETAT="${GRAPHE_ETAT:-/Users/{username}/.claude/state/graphe}"
 COFFRE="${GRAPHE_COFFRE:-/Users/{username}/Library/Mobile Documents/iCloud~md~obsidian/Documents/écrits}"
 TOOL="${GRAPHE_TOOL:-/Users/{username}/Dev/my-editor-app/tools/graphe/graphe.py}"
 NOTIFIER="${GRAPHE_NOTIFIER:-/Users/{username}/.claude/scripts/notifier.sh}"
+FILS_PUBLISH="${GRAPHE_FILS:-/Users/{username}/.claude/scripts/fils-publish.sh}"
 JOURNAL="$ETAT/journal.jsonl"
 INDEX_DIR="$(dirname "$(dirname "$TOOL")")/index"
 REPO_DIR="$(dirname "$(dirname "$(dirname "$TOOL")")")"
@@ -115,4 +120,21 @@ if [ "$raw" -ne "$rc" ]; then
 else
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) graphe exit $rc"
 fi
+
+# The site's threads graph follows this graph: fils-publish.sh runs only when THIS run's
+# journal line (its .exit equals the raw rc) says the graph was built and published
+# (« publication: faite », nodes above zero). Exit 1 also covers the « echec » days, so the
+# exit code alone is not the gate. fils-publish.sh notifies on its own and logs its own
+# summary line; the job's exit is the worse of the two, so a failed refresh still shows.
+fils_rc=0
+ligne=""
+[ -f "$JOURNAL" ] && ligne="$(tail -n 1 "$JOURNAL" 2>/dev/null)" || true
+if [ -n "$ligne" ] && printf '%s' "$ligne" | /usr/bin/jq -e --argjson raw "$raw" \
+     '.exit == $raw and .publication == "faite" and (.noeuds // 0) > 0' >/dev/null 2>&1; then
+  FILS_VAULT="$COFFRE" FILS_JOURNAL="$JOURNAL" "$FILS_PUBLISH" || fils_rc=$?
+  [ "$fils_rc" -le 1 ] || fils_rc=2
+else
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) fils-publish non lancé (graphe non publié)"
+fi
+[ "$fils_rc" -gt "$rc" ] && rc=$fils_rc
 exit "$rc"

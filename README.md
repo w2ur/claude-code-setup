@@ -3,8 +3,8 @@ name: "Claude Code Setup"
 tagline_fr: "Mon workflow Claude Code, anonymisé et documenté."
 tagline_en: "My Claude Code workflow, anonymized and documented."
 about_en: "Claude Code hooks, agents and commands for running 10+ personal apps without babysitting every diff — MIT, hooks included."
-facts_fr: "9 commandes, 5 agents, 10 skills, 4 hooks et 8 mods."
-facts_en: "9 commands, 5 agents, 10 skills, 4 hooks and 8 mods."
+facts_fr: "9 commandes, 5 agents, 10 skills, 5 hooks et 8 mods."
+facts_en: "9 commands, 5 agents, 10 skills, 5 hooks and 8 mods."
 -->
 
 # Claude Code Setup
@@ -85,10 +85,11 @@ You type a command; it dispatches agents; agents load skills; hooks guard the wr
 </details>
 
 <details>
-<summary><strong>Hooks (4)</strong> — 2 advisory + 2 blocking</summary>
+<summary><strong>Hooks (5)</strong> — 2 advisory + 3 blocking</summary>
 
 - **secret-scan**: blocks a write, edit or command containing API key patterns *(blocking)*
 - **push-build-gate**: runs the build and the tests before `git push`, plus a Next.js payload gate *(blocking)*
+- **stop-tests**: wired per repo on `Stop`; keeps Claude from ending its turn while the test suite is red (one retry for flakes, never blocks when the suite cannot run) *(blocking)*
 - **auto-format**: Ruff on `.py`, rustfmt on `.rs`, when the repo configures them *(advisory)*
 - **stale-readme-guard**: flags unpushed deploy/dep changes with no README update *(advisory)*
 

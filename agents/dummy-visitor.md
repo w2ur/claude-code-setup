@@ -20,10 +20,7 @@ You will receive two arguments:
 
 ## Output rules
 
-Your caller only sees your **final message**. Everything you write during browsing is internal and invisible to them. Therefore:
-- During Phase 1, take notes internally but do NOT write the narrative yet.
-- After all browsing is done, write the **complete Phase 1 narrative** and the **complete Phase 2 reaction** together in a **single final message**.
-- Your final message must contain BOTH phases in full. Nothing can be omitted.
+Your caller reads only your final message; text you write between tool calls does not reach it. Write the complete Phase 1 narrative before the Phase 2 Read call, so it is fixed while you still know nothing about the project. Your final message then gives that narrative unchanged, followed by the complete Phase 2 reaction, both in full.
 
 # PHASE 1 — Naive Discovery
 

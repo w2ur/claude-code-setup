@@ -68,8 +68,8 @@ Read `~/Dev/claude-code-setup/README.md` and verify these match reality:
 3. **Skills count** in `<summary><strong>Skills (N)</strong>` — count files matching `~/.claude/skills/*/SKILL.md`, excluding any skill directory that contains an `UPSTREAM.md` (vendored third-party copies: credited in README "Third-party skills I use", never published, never counted; `skills/synced/` nests deeper and is never published either)
 4. **Hooks count** in `<summary><strong>Hooks (N)</strong>` — count `~/.claude/hooks/*/hook.sh`, one per hook, the same glob `generate_workflow_guide.py` uses. Not `hooks/**/*.sh`: that also counts `hooks/lib/`, which holds shared helpers, not hooks
    **Mods count** in `<summary><strong>Mods (N)</strong>` — count `~/.claude/mods/*/.claude-plugin/plugin.json`, one per mod, the same glob `generate_workflow_guide.py` uses (a folder without a manifest is not a mod)
-4b. **README frontmatter** — `facts_fr` / `facts_en` at the top of README.md
-   restate the same counts in prose ("7 commandes, 6 agents, 4 hooks…").
+4b. **README pitch block** — `facts_fr` / `facts_en` in the `<!-- portfolio … -->` comment at the top of README.md
+   restate the same counts in prose ("N commandes, N agents, N hooks…").
    They are not covered by the `<summary>` checks above and have rotted before.
    Verify them against the counts above (mods included).
 5. **Commands table** — verify each command in the table exists in `~/.claude/commands/`, and each command file has a row. Add missing rows, remove stale rows.

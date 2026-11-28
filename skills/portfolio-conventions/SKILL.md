@@ -19,7 +19,7 @@ These are the active portfolio-wide rules.
 
 - All repos use kebab-case matching the folder name in ~/Dev.
 - No unintentional naming patterns (an "-or" suffix once read as an agent-noun and forced a rename).
-- New projects that get a hub tile are appended to `editorial.ts` (see below) — there is no numeric sort field to default.
+- New projects the hub tells are appended to `editorial.ts` (see below) — there is no numeric sort field to default.
 
 ## Documentation
 
@@ -71,14 +71,14 @@ facts_en: "51 biases, 510 prevention strategies, 131 references checked against 
 
 - The block must open the file (line 1 is exactly `<!-- portfolio`) and close with a line that is exactly `-->`. A block anywhere else is ignored. The legacy `---` YAML frontmatter form is still parsed (build-inventory.mjs, sync-repo-about.sh, mac-setup tests) but is no longer emitted: it renders as a table on GitHub.
 
-- `name`, `tagline_fr`, `tagline_en` are required for any repo `editorial.ts` tiles. `facts_*` are required there too — every tile carries a facts line.
+- `name`, `tagline_fr`, `tagline_en` are required for any repo `editorial.ts` lists, and `facts_*` for the key tier.
 - For repos the hub does not render, a single `tagline` in whichever language it was written is enough; skip translating a tagline nobody will render.
 - Taglines and descriptions are creative content — never auto-generated, never batch-translated without review.
 - `name` is the deliberately chosen display name (source of truth: the README pitch block — never overwrite it with a different README heading/title).
 
 ### Layer 3 — Editorial. One file in the hub.
 
-`~/Dev/{portfolio-site}/src/data/editorial.ts` decides which projects get a hub tile and in what order. Presentation only — array order IS the canonical order, no numeric sort field. Each entry names a `repo` (drawing Layer 1 + Layer 2 from it) or `repo: null` for a tile with no repo of its own (e.g. a hub tool page over another project's engine), plus `accent`, `liveUrl`, and optional story/date fields. See the file itself for the current interface.
+`~/Dev/{portfolio-site}/src/data/editorial.ts` lists which project each récit tells, in what order, with which links; the homepage is decided by `src/data/building.ts`. Presentation only — array order IS the canonical order, no numeric sort field. Each entry names a `repo` (drawing Layer 1 + Layer 2 from it) or `repo: null` for a project with no repo of its own (an inline `pitch`), plus `liveUrl`, and optional story/date fields. See the file itself for the current interface.
 
 ## Visibility Tiers
 

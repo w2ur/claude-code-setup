@@ -156,6 +156,24 @@ shows up as `differes` in the journal and drains over the following runs. Notifi
 or a citation (the topic is public). Every run, success included, ends with one
 timestamped summary line so the log's age stays a liveness signal. The script owns
 the number and the paths.
+**It chains `fils-publish.sh`** (owner, 2026-11-24): after a run whose own journal line
+says `publication: "faite"` with nodes above zero — never on the exit code alone, since
+exit 1 also covers the « echec » days — it refreshes `{portfolio-site}`'s
+`src/data/fils.json` and pushes it to `main` when it changed. **Chained, not its own
+agent**: same GUI session (keychain for `git push`, vault access), and no race on a
+`graphe.json` half-written after the Mac slept through two slots. It works in a
+**detached worktree** reset to `origin/main` (never the owner's checkout, which may sit
+on any branch — the `vigie-refresh` trap), `clean -fd` so `node_modules` survives, and
+`npm ci` whenever a stamp says it was not installed for the current lockfile (missing,
+stale, or a failed install): **list this job too before deleting that worktree's
+`node_modules`**. One run at a time (a `mkdir` lock beside the worktree), every network,
+install and gate step under a time limit (it runs inside the graphe job, so a hang would
+stop that too). It pushes only after `check`, `test` and `build` pass, and **never
+rebases a rejected push**: the second pass starts over from the new `origin/main`, so
+what lands on `main` is exactly what its gate checked. It notifies on its own (counts and the number of new
+threads, never a label). The job's exit is the worse of the two. Verified under launchd
+with one-shot agents on 2026-11-24: a node child of the launchd-started bash reads the
+vault's `graphe.json` by path (unlike a listing), and the gate and a push run there.
 
 **`portrait`** — weekly consolidation of the owner portrait (`~/.claude/portrait.md`)
 from the week's auto-memories, via `portrait-consolide.sh`. **It proposes and never
@@ -435,6 +453,4 @@ say what the repo says", and never re-reports presence (an unpublished package i
 info line there). The script owns the rule semantics and the rules file owns the
 figures; the file stays out of the public mirror because it names private repos.
 
-**All but `distribution-watch.sh` honour `CLAUDE_DIR` / `DEV_DIR` / `LAUNCH_AGENTS_DIR`**
-so they can be tested against a fixture tree. That one reads no local tree — it
-queries public registries, so there is nothing to redirect.
+**Scripts that walk a local tree take path overrides for fixture testing, and each script's header names its own**: the discovery watchers use `CLAUDE_DIR` / `DEV_DIR` / `LAUNCH_AGENTS_DIR`, others use script-specific variables (e.g. `SETUP_WATCH_*`). Read the header before assuming one. `distribution-watch.sh` takes none: it reads no local tree, only public registries.
