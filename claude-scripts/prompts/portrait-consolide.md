@@ -10,7 +10,7 @@ Règles :
   - `-` : une ligne du portrait que les mémoires rendent périmée. `texte` est cette ligne recopiée mot pour mot, puce comprise.
 - `source` est le chemin de la mémoire qui fonde la proposition, tel qu'il apparaît ci-dessous.
 - Au plus {{MAX}} propositions, les plus importantes d'abord.
-- Le portrait est lu par chaque session et sa taille est plafonnée : il fait aujourd'hui {{TAILLE}} caractères, et il reste {{MARGE}} caractères sous le plafond. Préfère `~` et `-` à `+`. Chaque `+` s'accompagne d'un `-` ou d'un `~` qui libère au moins autant de caractères qu'il en ajoute ; sans cette contrepartie, ne propose que des `~` et des `-`. Une proposition `+` ne se justifie que si le fait vaut pour tous les projets ; ce qui ne concerne qu'un projet reste dans la mémoire de ce projet.
+- Le portrait est lu par chaque session et sa taille est plafonnée : il fait aujourd'hui {{TAILLE}} caractères, et il reste {{MARGE}} caractères sous le plafond. Préfère `~` et `-` à `+`. Toute proposition qui allonge le portrait (un `+`, ou un `~` dont le `nouveau` est plus long que l'`ancien`) s'accompagne d'un `-` ou d'un `~` qui libère au moins autant de caractères qu'elle en ajoute ; sans cette contrepartie, ne propose que des `-` et des `~` qui n'allongent pas le portrait. Une proposition `+` ne se justifie que si le fait vaut pour tous les projets ; ce qui ne concerne qu'un projet reste dans la mémoire de ce projet.
 - Aucune personne n'est nommée : les proches et les collègues sont désignés par leur rôle.
 - N'invente rien : chaque proposition s'appuie sur une mémoire citée. Un détail technique, un état de chantier ou une date de livraison n'est pas un fait du portrait.
 - Si rien ne change, la liste est vide. Une liste vide est une bonne réponse.
