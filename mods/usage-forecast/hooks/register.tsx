@@ -28,6 +28,7 @@ const TITLE = 'Limits'
 const FRAME_MS = 125
 const DECISIONS_KEPT = 6
 const RUN = 'Run it'
+const UNANSWERED_MS = 5 * 60_000
 // The panel mod's two answers to /panel (mods/panel/hooks/register.tsx).
 const PANEL_OPENED = 'Panel opened.'
 const PANEL_CLOSED = 'Panel closed.'
@@ -162,16 +163,32 @@ async function isArmedNow($: EngineInterface): Promise<boolean> {
 // The guard
 // ---------------------------------------------------------------------------
 
+// Only an answer holds. A question nobody answers means nobody is at
+// the keyboard, so there is no session of the owner's to protect: overnight
+// runs are launched to spend the limit, and must not wait until morning.
 async function ask($: EngineInterface, why: string, what: string): Promise<boolean> {
-  try {
-    const answer = await $.ui.ask(`${why}. Run this ${what} anyway?`, {
+  const stop = new AbortController()
+  // A timer that fails (or is aborted once the answer came) never decides:
+  // the race is left to the answer.
+  const unanswered = $.clock.sleep(UNANSWERED_MS, { signal: stop.signal }).then(
+    () => true,
+    () => new Promise<boolean>(() => {}),
+  )
+  const answered = $.ui
+    .ask(`${why}. Run this ${what} anyway? (runs by itself in ${UNANSWERED_MS / 60_000} min if unanswered)`, {
       options: [RUN, 'Hold'],
       header: 'Usage',
     })
-    return answer === RUN
-  } catch {
-    // Dismissed, or a -p run with nobody to ask: hold.
-    return false
+    .then(
+      // An answer means the owner is here: anything but Run holds.
+      answer => answer === RUN,
+      // Dismissed, or a -p run with nobody to ask: run.
+      () => true,
+    )
+  try {
+    return await Promise.race([answered, unanswered])
+  } finally {
+    stop.abort()
   }
 }
 

@@ -70,7 +70,9 @@ test('a Workflow under the thresholds runs without a question', async ($, on) =>
   expect(result.deny).toBeUndefined()
 })
 
-test('a Workflow past 5h 85% is held when the question is dismissed', async ($, on) => {
+// Regression (2026-12-04): a dismissed or unanswerable question held the
+// fan-out, so overnight runs launched to spend the limit stopped at the guard.
+test('a Workflow past 5h 85% runs when nobody can answer the question', async ($, on) => {
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: [{ kind: 'five_hour', percentUsed: 90 }] } }))
   on('tool.call', { tool: 'AskUserQuestion' }, () => ({ deny: 'dismissed' }))
   on('clock.now', () => ({ value: 0 }))
@@ -80,8 +82,8 @@ test('a Workflow past 5h 85% is held when the question is dismissed', async ($, 
     return { result: 'done', text: 'done' }
   })
   const result = await $.tool.call({ tool: 'Workflow', tool_use_id: 't2', script: 'x' })
-  expect(ran).toBe(false)
-  expect(String(result.deny ?? result.text)).toContain('5h at 90%')
+  expect(ran).toBe(true)
+  expect(result.deny).toBeUndefined()
 })
 
 test('a Workflow runs when usage cannot be read', async ($, on) => {
@@ -99,7 +101,7 @@ const BAND = {
   plugin: 'usage-forecast',
   surface: 'terminal',
   component: 'AbovePrompt',
-  props: { hasSurvey: false, isWorking: false, maxRows: 10, bodyColumns: 100, scroll: { offset: 0, bodyRows: 10 }, view: {} },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns: 100, scroll: { offset: 0, bodyRows: 10 }, view: {} },
 } as const
 
 const PANE = {
@@ -207,3 +209,36 @@ function commandRun(command: string, args = '') {
     presentation: { isFullscreen: true, columns: 120 },
   } as Parameters<Engine['command']['run']>[0]
 }
+
+const ARMED = { value: { startedAt: 0, context: { window: 200_000 }, rateLimits: [{ kind: 'five_hour', percentUsed: 90 }] } }
+
+// Regression (2026-12-04): an interactive session left overnight waited on the
+// question until morning.
+test('an unanswered question runs the fan-out once the timer ends', async ($, on) => {
+  on('session.usage', () => ARMED)
+  on('tool.call', { tool: 'AskUserQuestion' }, () => new Promise<never>(() => {}))
+  on('clock.sleep', () => ({ value: undefined }))
+  on('clock.now', () => ({ value: 0 }))
+  let ran = false
+  on('tool.call', { tool: 'Workflow' }, () => {
+    ran = true
+    return { result: 'done', text: 'done' }
+  })
+  await $.tool.call({ tool: 'Workflow', tool_use_id: 't4', script: 'x' })
+  expect(ran).toBe(true)
+})
+
+test('an answer other than Run holds the fan-out', async ($, on) => {
+  on('session.usage', () => ARMED)
+  on('tool.call', { tool: 'AskUserQuestion' }, (_, e: any) => ({ result: { questions: e.questions, answers: { [e.questions[0].question]: 'Hold' } } }) as never)
+  on('clock.sleep', () => new Promise<never>(() => {}))
+  on('clock.now', () => ({ value: 0 }))
+  let ran = false
+  on('tool.call', { tool: 'Workflow' }, () => {
+    ran = true
+    return { result: 'done', text: 'done' }
+  })
+  const result = await $.tool.call({ tool: 'Workflow', tool_use_id: 't5', script: 'x' })
+  expect(ran).toBe(false)
+  expect(String(result.deny)).toContain('5h at 90%')
+})
