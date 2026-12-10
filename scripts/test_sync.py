@@ -334,7 +334,7 @@ def test_sync_writes_nothing_when_a_source_has_unbalanced_markers(tmp_path, monk
     (repo / "commands").mkdir(parents=True)
     monkeypatch.setattr(sync, "REPO_ROOT", repo)
 
-    config = {"replacements": {}, "file_map": {"commands/*.md": "commands/"}}
+    config = {"replacements": {}, "file_map": {"commands/*.md": "commands/"}, "audit_patterns": ["zz-unused"]}
     with pytest.raises(sync.RedactionError):
         sync.run_sync(source, config, dry_run=False)
     assert not (repo / "commands" / "good.md").exists()
@@ -383,7 +383,11 @@ def _commit(repo):
 
 
 def _sync(source, repo, **kw):
-    sync.run_sync(source, {"replacements": {}, "file_map": {"commands/*.md": "commands/"}}, **kw)
+    sync.run_sync(
+        source,
+        {"replacements": {}, "file_map": {"commands/*.md": "commands/"}, "audit_patterns": ["zz-unused"]},
+        **kw,
+    )
 
 
 def test_sync_blocks_when_a_destination_was_hand_edited(tmp_path, monkeypatch):
@@ -609,3 +613,55 @@ def test_generate_hooks_settings_publishes_only_hooks_from_this_setup(tmp_path, 
     assert json.loads(dest.read_text(encoding="utf-8")) == {
         "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [own]}]}
     }
+
+
+# ── "Could not run" is exit 2, never a quiet exit 0 ─────────────
+#
+# Regression: a missing or null `audit_patterns` skipped the pre-write leak
+# gate silently (a real run would publish to the public repo ungated), and a
+# run that matched no file exited 0. The portfolio convention is 0 healthy,
+# 1 a finding, 2 could not run: an unknown is never "healthy".
+
+
+@pytest.mark.parametrize("audit_patterns", [None, [], "absent"])
+def test_run_sync_without_audit_patterns_could_not_run(tmp_path, monkeypatch, audit_patterns):
+    source, repo = _repo(tmp_path, monkeypatch)
+    (source / "commands" / "a.md").write_text("fine\n", encoding="utf-8")
+    config = {"replacements": {}, "file_map": {"commands/*.md": "commands/"}}
+    if audit_patterns != "absent":
+        config["audit_patterns"] = audit_patterns
+    with pytest.raises(sync.ConfigError):
+        sync.run_sync(source, config, dry_run=False)
+    assert not (repo / "commands" / "a.md").exists()
+
+
+def test_run_sync_that_matches_no_file_could_not_run(tmp_path, monkeypatch):
+    source, _repo_dir = _repo(tmp_path, monkeypatch)
+    config = {"replacements": {}, "file_map": {"nothing/*.md": "x/"}, "audit_patterns": ["zz-unused"]}
+    with pytest.raises(sync.ConfigError):
+        sync.run_sync(source, config, dry_run=True)
+
+
+@pytest.mark.parametrize("audit_patterns", [None, []])
+def test_run_audit_only_without_audit_patterns_could_not_run(audit_patterns):
+    with pytest.raises(sync.ConfigError):
+        sync.run_audit_only({"audit_patterns": audit_patterns})
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["replacements: {}\n", "replacements: {}\nfile_map: {}\n: : :", "", "- a list\n"],
+    ids=["missing-key", "invalid-yaml", "empty", "not-a-mapping"],
+)
+def test_load_config_that_cannot_be_used_exits_2(tmp_path, body):
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(body, encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        sync.load_config(cfg)
+    assert exc.value.code == 2
+
+
+def test_load_config_missing_file_exits_2(tmp_path):
+    with pytest.raises(SystemExit) as exc:
+        sync.load_config(tmp_path / "absent.yaml")
+    assert exc.value.code == 2

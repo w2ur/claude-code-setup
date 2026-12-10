@@ -47,23 +47,31 @@ DEFAULT_CONFIG = Path(__file__).resolve().parent / "anonymization.yaml"
 
 
 def load_config(config_path: Path) -> dict:
-    """Load and validate the anonymization config."""
+    """Load and validate the anonymization config.
+
+    Every way the config cannot be used exits 2 (could not run), never 1: exit 1
+    means "the audit gate found a pattern", and the two must not be confusable.
+    """
     if not config_path.exists():
         log.error("Config not found: %s", config_path)
         log.error("Copy anonymization.example.yaml to anonymization.yaml and fill in your data.")
-        sys.exit(1)
+        sys.exit(2)
 
     with open(config_path, encoding="utf-8") as f:
         try:
             config = yaml.safe_load(f)
         except yaml.YAMLError as exc:
             log.error("Invalid YAML in %s: %s", config_path, exc)
-            sys.exit(1)
+            sys.exit(2)
+
+    if not isinstance(config, dict):
+        log.error("Config %s is not a YAML mapping", config_path)
+        sys.exit(2)
 
     for key in ("replacements", "file_map"):
         if key not in config:
             log.error("Missing required key '%s' in config", key)
-            sys.exit(1)
+            sys.exit(2)
 
     return config
 
@@ -451,6 +459,13 @@ AUDIT_EXTENSIONS = (
 )
 
 
+class ConfigError(RuntimeError):
+    """The sync could not run: no leak gate configured, or nothing to sync.
+
+    Exit 2 in the portfolio convention (unknown), never a quiet exit 0.
+    """
+
+
 class AuditError(RuntimeError):
     """The audit found a pattern that must not reach the public repo."""
 
@@ -748,7 +763,11 @@ def run_sync(
     patterns = config.get("patterns")
     skip_patterns = config.get("skip", [])
     file_map = config["file_map"]
-    audit_patterns = config.get("audit_patterns", [])
+    audit_patterns = config.get("audit_patterns")
+    if not audit_patterns:
+        # The pre-write leak gate would be skipped and a real run would publish
+        # to a public repo ungated.
+        raise ConfigError("no audit_patterns in the config: refusing to sync without the leak gate")
 
     pairs = discover_files(source, file_map, skip_patterns)
 
@@ -762,8 +781,7 @@ def run_sync(
             log.warning("Extra file not found: %s", src_path)
 
     if not pairs:
-        log.warning("No files matched the file_map patterns in %s", source)
-        return
+        raise ConfigError(f"no files matched the file_map patterns in {source}")
 
     # Preflight: validate every source's private-region markers BEFORE writing
     # anything. Letting the copy loop raise instead would abort halfway through
@@ -945,10 +963,9 @@ def run_sync(
 
 def run_audit_only(config: dict) -> None:
     """Run audit on existing repo files without syncing."""
-    audit_patterns = config.get("audit_patterns", [])
+    audit_patterns = config.get("audit_patterns")
     if not audit_patterns:
-        log.warning("No audit_patterns defined in config.")
-        return
+        raise ConfigError("no audit_patterns defined in the config: nothing to audit against")
 
     log.info("Running audit on existing files...")
     warnings = audit_files(REPO_ROOT, audit_patterns)
@@ -1011,10 +1028,10 @@ def main() -> None:
     args = parser.parse_args()
     config = load_config(args.config)
 
-    if args.audit_only:
-        run_audit_only(config)
-    else:
-        try:
+    try:
+        if args.audit_only:
+            run_audit_only(config)
+        else:
             run_sync(
                 args.source,
                 config,
@@ -1022,37 +1039,41 @@ def main() -> None:
                 allow_dirty=args.allow_dirty,
                 allow_audit_warnings=args.allow_audit_warnings,
             )
-        except AuditError as exc:
-            # Exit 1 in the portfolio convention: a finding. The hits are
-            # already printed above; the repo must not be committed.
-            log.error("Audit gate: %s", exc)
-            log.error(
-                "Fix the live source (a SYNC-PRIVATE region, a replacement or "
-                "a skip entry), then re-run. Override only after reading every "
-                "hit: --allow-audit-warnings"
-            )
-            sys.exit(1)
-        except HandEditError as exc:
-            # Exit 2: could not run. The edits are still on disk, which is the
-            # whole point — the previous behaviour destroyed them and said
-            # nothing.
-            log.error("Refusing to sync: %s", exc)
-            log.error(
-                "Those files are GENERATED. Make the change in the live "
-                "~/.claude/ source instead, then re-run. To discard them and "
-                "sync anyway: --allow-dirty"
-            )
-            sys.exit(2)
-        except RedactionError as exc:
-            # Exit 2 in the portfolio convention: the sync could NOT run, which
-            # is not the same as "nothing to do". Half a sync is the dangerous
-            # outcome here — some files rewritten, the malformed one either
-            # truncated or published whole — so this aborts rather than
-            # skipping the offending file and carrying on.
-            log.error("Unbalanced private-region markers: %s", exc)
-            log.error("Fix the markers in the live source; nothing was published.")
-            sys.exit(2)
+    except AuditError as exc:
+        # Exit 1 in the portfolio convention: a finding. The hits are
+        # already printed above; the repo must not be committed.
+        log.error("Audit gate: %s", exc)
+        log.error(
+            "Fix the live source (a SYNC-PRIVATE region, a replacement or "
+            "a skip entry), then re-run. Override only after reading every "
+            "hit: --allow-audit-warnings"
+        )
+        sys.exit(1)
+    except HandEditError as exc:
+        # Exit 2: could not run. The edits are still on disk, which is the
+        # whole point — the previous behaviour destroyed them and said
+        # nothing.
+        log.error("Refusing to sync: %s", exc)
+        log.error(
+            "Those files are GENERATED. Make the change in the live "
+            "~/.claude/ source instead, then re-run. To discard them and "
+            "sync anyway: --allow-dirty"
+        )
+        sys.exit(2)
+    except RedactionError as exc:
+        # Exit 2 in the portfolio convention: the sync could NOT run, which
+        # is not the same as "nothing to do". Half a sync is the dangerous
+        # outcome here — some files rewritten, the malformed one either
+        # truncated or published whole — so this aborts rather than
+        # skipping the offending file and carrying on.
+        log.error("Unbalanced private-region markers: %s", exc)
+        log.error("Fix the markers in the live source; nothing was published.")
+        sys.exit(2)
 
+    except ConfigError as exc:
+        # Exit 2: could not run. Not "healthy" and not "a finding".
+        log.error("Cannot sync: %s", exc)
+        sys.exit(2)
 
 if __name__ == "__main__":
     main()
