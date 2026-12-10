@@ -1,13 +1,14 @@
 # Hooks
 
-Four `hook.sh` scripts, each dropped in its own `~/.claude/hooks/<name>/hook.sh` directory. Two are advisory — they print a note and let the tool call through. Two are blocking — they `exit 2` and Claude Code refuses the write or the push.
+Five `hook.sh` scripts, each dropped in its own `~/.claude/hooks/<name>/hook.sh` directory. Two are advisory — they print a note and let the tool call through. Three are blocking — they `exit 2` and Claude Code refuses the write or the push, or keeps the turn from ending.
 
 | Hook | Event | Blocks? | What it does |
 |------|-------|---------|--------------|
 | `auto-format` | PostToolUse → `Write\|Edit` | Advisory | Runs `ruff format` on a `.py` file in a repo that configures ruff (`ruff.toml`, `.ruff.toml`, or a `[tool.ruff]` table in `pyproject.toml`), or `rustfmt` on a `.rs` file inside a Cargo project. Silent no-op otherwise — it never invents a style for a project that hasn't picked one. |
 | `stale-readme-guard` | PreToolUse → `Bash` (`git push`) | Advisory | Diffs the unpushed range against upstream. If a deploy/dependency file changed (`package.json`, `Cargo.toml`, `netlify.toml`, ...) but `README.md` didn't, it surfaces a note — the push still goes through. |
 | `secret-scan` | PreToolUse → `Write\|Edit\|NotebookEdit` and `Bash` | **Blocking** | Greps the content about to be written, or the shell command about to run, for API-key-shaped strings (OpenAI/Anthropic `sk-`, AWS `AKIA`, GitHub `ghp_`/`gho_`/`ghs_`, GitLab `glpat-`, Stripe `pk_`/`sk_live`/`sk_test`, hardcoded `password`/`secret`/`token`/`*_KEY` assignments, quoted or not, in a file or mid-command...). On a match it prints the pattern to stderr and `exit 2`s — the write never happens. Skips `.env.example` and `~/.claude/plans/`. A scan that cannot run (a missing `jq`, `grep`, `base64`, `sed` or `sort`, an unreadable payload) refuses the call and says why, rather than letting it through. Its known gaps are written at the place they occur in `hook.sh`. |
-| `push-build-gate` | PreToolUse → `Bash` (`git push`) | **Blocking** | If the target repo has an npm `build` script, runs it before the push goes out. Non-zero exit, or any `N warning(s)` in the output, blocks the push with `exit 2`. Needs a uv-managed Python (see [Requirements](#requirements)); without one it fails open and says so. |
+| `push-build-gate` | PreToolUse → `Bash` (`git push`) | **Blocking** | If the target repo has an npm `build` script, runs it before the push goes out, then runs the test suite (`CI=1 npm test`; skip with `TEST_GATE_SKIP=1`). A build exiting non-zero, any `N warning(s)` in the output, or a red suite blocks the push with `exit 2`; a suite that never finishes is bounded and does not block. Needs a uv-managed Python (see [Requirements](#requirements)); without one it fails open and says so. |
+| `stop-tests` | Stop (registered per repository, see [Registering](#registering)) | **Blocking** | Takes the repo's test command as its argument. Runs it only when the working tree differs from the last tested state, so chat-only turns cost nothing. Two consecutive failures `exit 2` and keep Claude from ending its turn (one retry absorbs a flaky test); a missing runner, `jq`, `git` or `node_modules` warns and lets the turn end, and so does a second Stop on the same red tree, to avoid a loop. |
 
 ## These hooks protect a machine, not a repository
 
@@ -61,7 +62,7 @@ before you describe it as a gate to anyone.
 
 ## Copying the scripts is not enough
 
-Claude Code doesn't discover `~/.claude/hooks/` on its own. A hook only fires if it's registered under the `hooks` key of `~/.claude/settings.json` — event type, matcher, and the exact command to run. Drop the four directories in place and skip this step, and all four scripts sit there dead: no formatting, no secret scan, nothing. This repo ships [`hooks/settings.hooks.json`](settings.hooks.json), generated from the live registration on every `/sync-setup` run (see [`scripts/sync.py`](../scripts/sync.py)), so it can't drift from what's actually wired up.
+Claude Code doesn't discover `~/.claude/hooks/` on its own. A hook only fires if it's registered under the `hooks` key of `~/.claude/settings.json` — event type, matcher, and the exact command to run. Drop the directories in place and skip this step, and the scripts sit there dead: no formatting, no secret scan, nothing. This repo ships [`hooks/settings.hooks.json`](settings.hooks.json), generated from the live registration on every `/sync-setup` run (see [`scripts/sync.py`](../scripts/sync.py)), so it can't drift from what's actually wired up.
 
 ## Registering
 
@@ -111,7 +112,7 @@ Either way, the registration assumes the path convention `~/.claude/hooks/<name>
 
 ## Requirements
 
-- **`jq`** — all four hooks read the tool-call JSON on stdin with it. It ships as `/usr/bin/jq` on macOS 15 and later; on older macOS or elsewhere, `brew install jq` or use your package manager. `secret-scan` does not guess without it: it prints a reason to stderr and exits 2, so every write is refused until `jq` is found on `PATH`.
+- **`jq`** — every hook reads the tool-call JSON on stdin with it. It ships as `/usr/bin/jq` on macOS 15 and later; on older macOS or elsewhere, `brew install jq` or use your package manager. `secret-scan` does not guess without it: it prints a reason to stderr and exits 2, so every write is refused until `jq` is found on `PATH`.
 - **`node`** — `push-build-gate` reads `package.json`'s `scripts.build` with it.
 - **A uv-managed Python** — `push-build-gate` runs its env-prefix parser and `payload_gate.py` with an interpreter it resolves through `uv python find`, never a bare `python3`. Install uv, then `uv python install` to get a managed interpreter. On a machine without one the hook cannot resolve an interpreter, exits 1 (non-blocking, with the reason on stderr) and the push goes through ungated: it fails open on its own malfunction, and only blocks on the verdict of a build it could run.
 
@@ -122,4 +123,4 @@ Registering the snippet is not the same as watching it work. The check that matt
 1. **Trigger it.** Ask Claude Code to write a file containing something that looks like a hardcoded AWS access key — the four-letter AWS prefix immediately followed by sixteen uppercase letters/digits, assigned to a variable like `AWS_SECRET_ACCESS_KEY`. With `secret-scan` registered, the write is refused: Claude Code reports the tool call failed, and `hook.sh` printed `SECRET SCAN: Blocked write to ...` to stderr before exiting 2.
 2. **Prove the control.** Temporarily remove the hook's entry from `settings.json` (or point `CLAUDE_CONFIG_DIR` at a config dir where the scripts are copied but unregistered) and repeat the exact same request. The write should now succeed silently. If it does, you've confirmed the block in step 1 came from the hook, not from something else refusing the write.
 
-Same idea applies to the other three: `push-build-gate` on a `git push` in a repo with a failing build, `stale-readme-guard` on a push that touches `package.json` without `README.md`, `auto-format` on an edit to a `.py` file in a repo whose `pyproject.toml` has a `[tool.ruff]` table.
+Same idea applies to the others: `push-build-gate` on a `git push` in a repo with a failing build, `stale-readme-guard` on a push that touches `package.json` without `README.md`, `auto-format` on an edit to a `.py` file in a repo whose `pyproject.toml` has a `[tool.ruff]` table.
