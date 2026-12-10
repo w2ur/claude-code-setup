@@ -336,6 +336,29 @@ def read_hooks_config(source: Path) -> dict | None:
     return hooks
 
 
+OWN_HOOKS_MARKER = "~/.claude/hooks/"
+
+
+def own_hooks_only(hooks: dict) -> dict:
+    """Keep only the registrations whose command runs a script from ~/.claude/hooks/.
+
+    Live settings.json may register other tools' hooks (a binary this repo
+    does not ship). Publishing them hands readers who merge the snippet a hook
+    that fails on every call, and names a private tool. Matchers and events
+    left with no command are dropped.
+    """
+    kept: dict = {}
+    for event, matchers in hooks.items():
+        groups = []
+        for group in matchers:
+            commands = [h for h in group.get("hooks", []) if OWN_HOOKS_MARKER in h.get("command", "")]
+            if commands:
+                groups.append({**group, "hooks": commands})
+        if groups:
+            kept[event] = groups
+    return kept
+
+
 def generate_hooks_settings(
     source: Path, replacements: list[tuple[str, str]], patterns: dict | None, dry_run: bool
 ) -> bool:
@@ -352,6 +375,11 @@ def generate_hooks_settings(
     hooks = read_hooks_config(source)
     if hooks is None:
         log.warning("Skipping %s (existing file left untouched)", rel)
+        return False
+
+    hooks = own_hooks_only(hooks)
+    if not hooks:
+        log.warning("No registration under %s in %s (existing file left untouched)", OWN_HOOKS_MARKER, rel)
         return False
 
     content = json.dumps({"hooks": hooks}, indent=2) + "\n"

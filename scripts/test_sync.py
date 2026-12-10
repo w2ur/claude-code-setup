@@ -583,3 +583,29 @@ def test_arg_hint_renders_a_flow_map():
 def test_arg_hint_of_a_plain_string_is_unchanged():
     assert guide._arg_hint("A | B | a task id") == "A | B | a task id"
     assert guide._arg_hint(None) == ""
+
+
+# ── Foreign hooks stay out of the published snippet ─────────────
+
+
+def test_generate_hooks_settings_publishes_only_hooks_from_this_setup(tmp_path, monkeypatch):
+    # Regression: the snippet once carried every registration under `hooks`,
+    # including a third-party binary this repo does not ship, so a reader who
+    # merged the file got a hook failing on every tool call.
+    dest = tmp_path / "settings.hooks.json"
+    monkeypatch.setattr(sync, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(sync, "HOOKS_SETTINGS_DEST", dest)
+    own = {"type": "command", "command": "bash ~/.claude/hooks/secret-scan/hook.sh"}
+    foreign = {"type": "command", "command": "/Users/someone/.config/other/hook claude Stop", "timeout": 10}
+    hooks = {
+        "PreToolUse": [{"matcher": "Bash", "hooks": [own, foreign]}],
+        "PostToolUse": [{"matcher": "*", "hooks": [foreign]}],
+        "Stop": [{"hooks": [foreign]}],
+    }
+
+    source = _write_settings(tmp_path, json.dumps({"hooks": hooks}))
+    generate_hooks_settings(source, [], None, dry_run=False)
+
+    assert json.loads(dest.read_text(encoding="utf-8")) == {
+        "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [own]}]}
+    }
