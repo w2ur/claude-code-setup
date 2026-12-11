@@ -665,3 +665,26 @@ def test_load_config_missing_file_exits_2(tmp_path):
     with pytest.raises(SystemExit) as exc:
         sync.load_config(tmp_path / "absent.yaml")
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "replacements: {}\nfile_map:\n",
+        "replacements:\nfile_map: {'a/*.md': 'a/'}\n",
+        "replacements: {}\nfile_map: {'a/*.md': 'a/'}\naudit_patterns: ['(unclosed']\n",
+        "replacements: {}\nfile_map: {'a/*.md': 'a/'}\naudit_patterns: 'a-string'\n",
+        "replacements: {}\nfile_map: {'a/*.md': 'a/'}\npatterns: {'(unclosed': 'x'}\n",
+        "replacements: {}\nfile_map: {'a/*.md': 'a/'}\nskip: 'a-string'\n",
+    ],
+    ids=["null-file-map", "null-replacements", "bad-audit-regex", "audit-not-a-list", "bad-pattern-regex", "skip-not-a-list"],
+)
+def test_load_config_with_an_unusable_value_exits_2(tmp_path, body):
+    # Regression: a key that is present but null, or a regex that does not
+    # compile, passed load_config and crashed later with a traceback, which
+    # exits 1: the code that means "the audit found a leak".
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(body, encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        sync.load_config(cfg)
+    assert exc.value.code == 2

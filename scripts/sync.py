@@ -73,6 +73,23 @@ def load_config(config_path: Path) -> dict:
             log.error("Missing required key '%s' in config", key)
             sys.exit(2)
 
+    # A key that is present but null (a mis-indented block) or a regex that
+    # does not compile would otherwise crash later with a traceback, and an
+    # uncaught exception exits 1: the code that means "the audit found a leak".
+    shapes = {"replacements": dict, "file_map": dict, "patterns": dict, "skip": list, "audit_patterns": list}
+    for key, kind in shapes.items():
+        value = config.get(key)
+        required = key in ("replacements", "file_map")
+        if (value is None and required) or (value is not None and not isinstance(value, kind)):
+            log.error("Config key '%s' must be a %s, got %s", key, kind.__name__, type(value).__name__)
+            sys.exit(2)
+    for pattern in [*(config.get("audit_patterns") or []), *(config.get("patterns") or {})]:
+        try:
+            re.compile(pattern)
+        except (re.error, TypeError) as exc:
+            log.error("Config regex %r does not compile: %s", pattern, exc)
+            sys.exit(2)
+
     return config
 
 
@@ -1069,7 +1086,6 @@ def main() -> None:
         log.error("Unbalanced private-region markers: %s", exc)
         log.error("Fix the markers in the live source; nothing was published.")
         sys.exit(2)
-
     except ConfigError as exc:
         # Exit 2: could not run. Not "healthy" and not "a finding".
         log.error("Cannot sync: %s", exc)
