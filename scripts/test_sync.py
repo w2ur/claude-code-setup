@@ -688,3 +688,21 @@ def test_load_config_with_an_unusable_value_exits_2(tmp_path, body):
     with pytest.raises(SystemExit) as exc:
         sync.load_config(cfg)
     assert exc.value.code == 2
+
+
+@pytest.mark.parametrize(
+    "hooks",
+    [{"Stop": "not-a-list"}, {"Stop": ["not-a-dict"]}, {"Stop": [{"hooks": [{"type": "command", "command": None}]}]}],
+    ids=["event-not-a-list", "group-not-a-dict", "null-command"],
+)
+def test_own_hooks_only_skips_malformed_entries_instead_of_raising(hooks):
+    # Regression: a malformed entry raised mid-sync, after the copy loop had
+    # written files; read_hooks_config's contract is to treat bad input as
+    # absent, never to abort a half-applied sync.
+    own = {"type": "command", "command": "bash ~/.claude/hooks/x/hook.sh"}
+    hooks = {**hooks, "PreToolUse": [{"matcher": "Bash", "hooks": [own]}]}
+    assert sync.own_hooks_only(hooks) == {"PreToolUse": [{"matcher": "Bash", "hooks": [own]}]}
+
+
+def test_own_hooks_only_of_a_non_mapping_is_empty():
+    assert sync.own_hooks_only(["not", "a", "mapping"]) == {}

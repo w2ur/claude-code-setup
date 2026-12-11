@@ -370,13 +370,24 @@ def own_hooks_only(hooks: dict) -> dict:
     Live settings.json may register other tools' hooks (a binary this repo
     does not ship). Publishing them hands readers who merge the snippet a hook
     that fails on every call, and names a private tool. Matchers and events
-    left with no command are dropped.
+    left with no command are dropped. It runs after the copy loop has written
+    files, so a malformed entry is skipped, never raised on.
     """
     kept: dict = {}
+    if not isinstance(hooks, dict):
+        return kept
     for event, matchers in hooks.items():
+        if not isinstance(matchers, list):
+            continue
         groups = []
         for group in matchers:
-            commands = [h for h in group.get("hooks", []) if OWN_HOOKS_MARKER in h.get("command", "")]
+            if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+                continue
+            commands = [
+                h
+                for h in group["hooks"]
+                if isinstance(h, dict) and isinstance(h.get("command"), str) and OWN_HOOKS_MARKER in h["command"]
+            ]
             if commands:
                 groups.append({**group, "hooks": commands})
         if groups:
