@@ -1103,7 +1103,10 @@ function kid(on: On): Kid {
 
       return { value: answered({ index: 'ok', meaning: 'ready', built_at: null }) }
     }
-    const body = JSON.parse(e.init?.body ?? '{}') as { text?: string; id?: string }
+    const raw = e.init?.body ?? '{}'
+    // graphe posts JSON text; a binary body would be a change worth failing on.
+    if (typeof raw !== 'string') throw new Error(`graphe posted a binary body to ${route}`)
+    const body = JSON.parse(raw) as { text?: string; id?: string }
     k.asked.push({ route, body })
     if (route === '/entry' && k.entryFailures > 0) {
       k.entryFailures -= 1

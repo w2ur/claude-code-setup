@@ -74,10 +74,11 @@ find ~/Dev -maxdepth 4 \( \
 ```
 
 For each file found:
+0. In that repo, run `git status --porcelain` first. If anything is already staged (a line whose first column is not a space or `?`), skip the repo and report it: the commit in step 4 would sweep the owner's staged work in.
 1. Check if it's tracked by git: `git ls-files --error-unmatch <file> 2>/dev/null`
 2. If tracked: `git rm --cached <file>` (untrack but keep on disk)
 3. Check if the parent directory pattern is in `.gitignore`. If not, add it.
-4. Commit: `chore: remove plan files from git tracking`
+4. Stage only what this step touched (`git add .gitignore` if it changed), commit with a plain `git commit -m "chore: remove plan files from git tracking"`, then check `git status --porcelain` shows nothing left staged.
 
 ## Step 2 — Plugin Audit
 

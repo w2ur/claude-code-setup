@@ -264,6 +264,8 @@ which ships inside the `.crx`. **A 405 is exit 2, not exit 0.** Status reads cla
 quota — a test pins that six status reads around one analysis move the counter by
 exactly one, so watching the service cannot consume what it watches.
 
+**`expositions`** — a weekly French sheet in iCloud `Maison/` of the Paris exhibitions closing soon at the venues the owner follows, from the keyless Paris open-data API; no model, it never books or sends. **The API labels local clock times `+00:00`**: the calendar day is `date_end[:10]`, never a timezone conversion, which would move every 23:59:59 row to the next day. **`exports/json`, never `records`**, which silently caps at 100 rows. **A valid query on a broken source answers `200 []`**, so an empty window, a window with no `Expo` tag, or a window with no recognised exhibition is exit 2 (unknown), never "nothing closes"; a malformed date or a missing key is exit 2 too. **Exit 1 is unused on purpose**: closings are news, not a finding, and a weekly 1 would teach the reader to skip it. A failed run replaces only line 1 with a dated banner and keeps the previous list byte for byte, so a stale list never reads as this week's. **The venue list is a file beside the sheet, not in the script**, because the script is mirrored publicly by `/sync-setup` and the list is editable from the iPhone. Verified under launchd on 2026-12-11 (write into iCloud, and the 404 failure path). The script owns every number.
+
 **`netlify-plan-watch`** — the Netlify account is on the Legacy Free plan, which
 has no credits. On a credit plan each production deploy costs credits, and running
 out **pauses every site on the account**, the hub included. So the event worth

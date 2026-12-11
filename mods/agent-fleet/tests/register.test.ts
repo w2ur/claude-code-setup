@@ -1,9 +1,9 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import type { On } from 'claude-code'
+import type { AgentInfo, On } from 'claude-code'
 
 import type { Fleet } from '../types'
-import { endWaitMs } from '../hooks/budget'
+import { END_MARGIN_MS, endWaitMs } from '../hooks/budget'
 import { FLEET_SHAPE, RUN_END_GRACE_MS, emptyFleet } from '../hooks/fleet'
 import { HEARTBEAT_MS, SESSION_WATCH_DIR, parsePeer } from '../hooks/peers'
 import { fakeFs } from './fakeFs'
@@ -23,6 +23,7 @@ const BAND = {
   component: 'AbovePrompt',
   props: {
     hasSurvey: false,
+    isCollapsed: false,
     isWorking: false,
     maxRows: 10,
     bodyColumns: 100,
@@ -624,11 +625,19 @@ test('a Workflow call refused beneath toasts that the run did not start, once', 
 })
 
 // What `$.agent.list()` gives per agent; the fields the mod reads are id and status.
-const listed = (id: string, status: 'running' | 'completed' | 'failed' | 'killed' | 'idle') => ({
+const listed = (id: string, status: 'running' | 'completed' | 'failed' | 'killed' | 'idle'): AgentInfo => ({
   id,
   description: 'x',
   type: 'general-purpose',
   status,
+  kind: 'local_agent',
+  taskStatus: status === 'idle' ? 'running' : status,
+  label: 'x',
+  startTime: 0,
+  cwd: '/tmp',
+  tokenCount: 0,
+  tokenSamples: [],
+  hasRow: false,
 })
 
 // Regression: pre-release, found in the live check of 2026-10-13 — an agent whose turn.complete was lost (hot reload mid-run) stayed "running" for ever and held the band up
@@ -1185,7 +1194,15 @@ function published(
 ) {
   mock.env(on, env)
   on('session.id', () => ({ value: id.current }))
-  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  // When the engine's end step was reached, its hook budget, and whether the dispatch was already cut.
+  const end: { at?: number; budgetMs?: number; isAborted?: boolean } = {}
+  on('session.end', (_, e, next) => {
+    end.at = shell.clock.now()
+    end.budgetMs = next.budget.ms
+    end.isAborted = next.signal.aborted
+
+    return { sessionId: e.sessionId }
+  })
   const files = new Map<string, FakeFile>()
   const fs = fakeFs(on, files, () => shell.clock.now(), isHung)
   const read = (sessionId: string) => {
@@ -1194,7 +1211,7 @@ function published(
     return file === undefined ? undefined : parsePeer(file.text)
   }
 
-  return { files, fs, read }
+  return { files, fs, read, end }
 }
 
 test('session.start publishes an empty snapshot under this session id', async ($, on) => {
@@ -1281,20 +1298,25 @@ test('session.end writes endedAt under the event id even when session.id already
 test('session.end still reaches next when an earlier tick write never settles', async ($, on) => {
   const shell = world(on)
   let isHung = false
-  published(on, shell, { current: 's1' }, { HOME: '/home/t' }, () => isHung)
+  const { end } = published(on, shell, { current: 's1' }, { HOME: '/home/t' }, () => isHung)
   await startSession($)
   await shell.clock.advance(1000)
   isHung = true
   await shell.clock.advance(HEARTBEAT_MS)
   let isDone = false
+  const endingAt = shell.clock.now()
   const ending = $.session.end({ reason: 'other', sessionId: 's1', resume: {} } as Parameters<Engine['session']['end']>[0]).then(() => {
     isDone = true
   })
-  // The mock gives the hook a 10 s budget; the end write is bounded within it.
-  for (let i = 0; i < 25; i++) await shell.clock.advance(500)
+  // The kit meters session.end by the hook budget (HookBudget: 10 s, 40 s in a
+  // build with no JIT), not the exit's 1.5 s cut: the wait is that budget less
+  // END_MARGIN_MS, so move the clock past the largest budget.
+  for (let i = 0; i < 90 && !isDone; i++) await shell.clock.advance(500)
   await Promise.race([ending, Promise.resolve()])
 
   expect(isDone).toBe(true)
+  expect(end.isAborted).toBe(false)
+  expect((end.at ?? Infinity) - endingAt).toBeLessThanOrEqual((end.budgetMs ?? 0) - END_MARGIN_MS)
 })
 
 test('a tick after session.end, the id still the old one, leaves endedAt in the file', async ($, on) => {

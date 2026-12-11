@@ -22,17 +22,16 @@ esac
 # erroring on input it could not read.
 cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)
 
-# Match anywhere so chained forms (`npm test && git push`, `cd repo && git push`,
-# `git -C <path> push`) are caught too, not only commands that literally start
-# with `git push`.
-echo "$cmd" | grep -qE "git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+push" || exit 0
+# Cheap exit before sourcing anything: no `push` in the text, no push.
+case "$cmd" in *push*) ;; *) exit 0 ;; esac
 
-# Resolve target repo: shared with push-build-gate/hook.sh, which is where the
-# `git -C <path> push` bypass this hook also had was originally fixed
-# (2026-08-03) — see that file's history for why this couldn't just
-# special-case a `cd`. Fail loudly (exit 1 is non-blocking, but its stderr is
-# still surfaced — unlike exit 0) if the sibling lib is missing, rather than
-# silently letting a failed `source` fall through this advisory hook.
+# Whether this pushes, and which repo: the parser shared with
+# push-build-gate/hook.sh (hooks/lib/resolve-repo.sh), so `git -c k=v push`,
+# `git --no-pager push`, a quoted `-C` path and `cd X; git push` are read the
+# same way by both hooks, and `echo git push` by neither. Fail loudly (exit 1
+# is non-blocking, but its stderr is still surfaced — unlike exit 0) if the
+# sibling lib is missing, rather than silently letting a failed `source` fall
+# through this advisory hook.
 LIB="$(dirname "${BASH_SOURCE[0]}")/../lib/resolve-repo.sh"
 if [ ! -r "$LIB" ]; then
   echo "stale-readme-guard: cannot load $LIB — check NOT RUN" >&2
@@ -40,12 +39,16 @@ if [ ! -r "$LIB" ]; then
 fi
 # shellcheck source=../lib/resolve-repo.sh
 source "$LIB"
-dir=$(resolve_repo_dir "$cmd" "$input")
+call_cwd=$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)
+git_push_scan "$cmd" "${call_cwd:-$PWD}"
+# An unparseable push is push-build-gate's to block and explain; this advisory
+# hook has no repo to read, so it stays quiet.
+[ "$PUSH_SCAN" = push ] || exit 0
 
-# `resolve_repo_dir` does not itself validate that `$dir` is a git repo —
-# that is this line's job, and a directory it isn't is a silent no-op here
-# (this hook is advisory; push-build-gate is where a non-repo cwd matters).
-repo=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || exit 0
+# PUSH_DIR is not necessarily a git repo — that is this line's job, and a
+# directory it isn't is a silent no-op here (this hook is advisory;
+# push-build-gate is where a non-repo cwd matters).
+repo=$(git -C "$PUSH_DIR" rev-parse --show-toplevel 2>/dev/null) || exit 0
 
 # Base: upstream of current branch, fallback to origin/main
 base=$(git -C "$repo" rev-parse --abbrev-ref '@{u}' 2>/dev/null || echo "origin/main")

@@ -36,7 +36,7 @@ JSON=0
 
 # Files are DISCOVERED, never hand-listed: a repo added tomorrow is covered.
 files=$(find "$DEV_DIR" -name 'CLAUDE.md' \
-          -not -path '*/node_modules/*' -not -path '*/.worktrees/*' \
+          -not -path '*/node_modules/*' -not -path '*/.worktrees/*' -not -path '*/.claude/worktrees/*' \
           -not -path '*/.venv/*' -not -path '*/dist/*' 2>/dev/null | sort)
 [ -f "$CLAUDE_DIR/CLAUDE.md" ] && files="$CLAUDE_DIR/CLAUDE.md"$'\n'"$files"
 files=$(printf '%s' "$files" | sed '/^$/d')

@@ -40,17 +40,44 @@ cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)
 # `uv python find` is cheap (~7ms) but not free, and a command that merely
 # mentions git without pushing — `git status`, `git log` — should cost this
 # hook nothing beyond the shell prefilter and one jq call above it.
-echo "$cmd" | grep -qE "git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+push" || exit 0
+case "$cmd" in *push*) ;; *) exit 0 ;; esac
+
+# ---------------------------------------------------------------- Push parse
+# One parser, shared with stale-readme-guard: hooks/lib/resolve-repo.sh. It
+# decides whether the command pushes and which repo the push targets; its
+# header says why that is a tokenizer and not a regex. Fail loudly (exit 1,
+# non-blocking — see the surfacing note further down) rather than silently if
+# the lib is missing: a `source` on a nonexistent file only prints to stderr
+# and falls through, which at exit 0 is a debug-log-only message nobody sees.
+LIB="$(dirname "${BASH_SOURCE[0]}")/../lib/resolve-repo.sh"
+if [ ! -r "$LIB" ]; then
+  echo "push-build-gate: cannot load $LIB — push NOT GATED" >&2
+  exit 1
+fi
+# shellcheck source=../lib/resolve-repo.sh
+source "$LIB"
+
+call_cwd=$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)
+git_push_scan "$cmd" "${call_cwd:-$PWD}"
+case "$PUSH_SCAN" in
+  none) exit 0 ;;
+  # A push whose target the text does not fix blocks, as a missing jq does
+  # above: both are "cannot tell what this push would ship". Gating it against
+  # the call cwd instead would build the wrong repo in silence, and these
+  # shapes match the `git -C * push*` allow rule, so a warning (exit 1) would
+  # let exactly that push out unattended. The fix is always a rewrite.
+  unparseable)
+    echo "push-build-gate: cannot tell which repo this push targets ($PUSH_REASON) — push BLOCKED. Push one repo per call as a plain \`git -C <literal path> push\`." >&2
+    exit 2 ;;
+esac
 
 # ---------------------------------------------------------------- Python (uv)
 # Resolved ONCE, here, and only after the command is confirmed to be a push.
 #
-# Why this hook keeps Python at all, when auto-format dropped it for jq:
-# `env_prefix_enabled` below has to split a command on shell separators and
-# test that every word of the final segment is a NAME=VALUE assignment. Its own
-# comment records why line-oriented tools cannot express that rule, and getting
-# it wrong silently converts a blocked push into an accepted one. That needs a
-# real language; a field lookup did not.
+# Why this hook keeps Python at all, when auto-format dropped it for jq: the
+# payload gate (payload_gate.py) is Python, and bash 3.2 has no sub-second
+# monotonic clock for the shared deadline (see mono_ms below). The env-prefix
+# rule that once needed it now lives in the shared push parser.
 #
 # Why an explicit interpreter path and NOT `uv run --script`: the exit code of
 # whatever launches payload_gate.py is load-bearing. This file already records
@@ -82,28 +109,14 @@ if [ -z "$PYTHON" ]; then
   exit 1
 fi
 
-# ---------------------------------------------------------------- Repo resolution
-# Shared with stale-readme-guard/hook.sh. Fail loudly (exit 1, non-blocking —
-# see the surfacing note further down) rather than silently if the sibling
-# lib is missing: a `source` on a nonexistent file only prints to stderr and
-# falls through, which at exit 0 is a debug-log-only message nobody sees.
-LIB="$(dirname "${BASH_SOURCE[0]}")/../lib/resolve-repo.sh"
-if [ ! -r "$LIB" ]; then
-  echo "push-build-gate: cannot load $LIB — push NOT GATED" >&2
-  exit 1
-fi
-# shellcheck source=../lib/resolve-repo.sh
-source "$LIB"
-
-dir=$(resolve_repo_dir "$cmd" "$input")
-
-# `resolve_repo_dir` deliberately does not resolve or validate a repo — this
-# is where that happens, and where a directory that isn't a git repo at all
+# The push parse above already settled that this command pushes, and which
+# directory it targets; that directory is not necessarily a repo. This is
+# where it is validated, and where a directory that isn't a git repo at all
 # becomes a no-op rather than a guess. Before this check existed, a `git
 # push` (or any command merely mentioning it) run from a non-repo directory
 # holding several child repos triggered a build of every one of them —
 # reproduced live on 2026-09-24 (see hooks/lib/resolve-repo.sh's history).
-dir=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || exit 0
+dir=$(git -C "$PUSH_DIR" rev-parse --show-toplevel 2>/dev/null) || exit 0
 
 # Accept opt-out: `PAYLOAD_GATE_ACCEPT=1 git push`.
 # A PreToolUse hook receives the command as a JSON *string* and never executes
@@ -113,33 +126,18 @@ dir=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || exit 0
 # honoured: this only ever sets the variable, never clears it.
 #
 # The rule is shell semantics for an environment prefix, and nothing looser: the
-# assignment must sit in the SAME SIMPLE COMMAND as the push — the text between
-# the last separator (&& || ; | newline) preceding the `git ... push` construct
-# and the `git` token — and that text must consist only of NAME=VALUE words,
-# since an assignment after a command word is an argument, not a prefix. Line-
-# oriented tools cannot express that: `grep`/`sed` scan per line, so a mention
-# on any other line of a multi-line command leaks through and silently converts
-# a block into an accept. Collapsing to one line does not fix it either — it
-# just moves `echo PAYLOAD_GATE_ACCEPT=1` in front of the push.
+# assignment must sit in the SAME SIMPLE COMMAND as the push, before the `git`
+# word (or after an `env` wrapper), and on every push in the call. A mention on
+# any other command — `echo PAYLOAD_GATE_ACCEPT=1 && git push` — must not
+# convert a block into an accept. The shared parser's tokenizer reads simple
+# commands the way the shell does; push_env_enabled (hooks/lib/resolve-repo.sh)
+# applies the rule.
 #
-# Parameterised because two stages need it now: PAYLOAD_GATE_ACCEPT here and
+# Parameterised because two stages need it: PAYLOAD_GATE_ACCEPT here and
 # TEST_GATE_SKIP further down. One implementation means the looser rule can
 # never drift back in through the second caller.
 env_prefix_enabled() {
-  printf '%s' "$cmd" | "$PYTHON" -c '
-import re, sys
-wanted = sys.argv[1]
-cmd = sys.stdin.read()
-m = re.search(r"git(?:\s+-C\s+\S+)?\s+push", cmd)
-segment = re.split(r"&&|\|\||;|\||\n", cmd[:m.start()])[-1] if m else ""
-words = segment.split()
-if words and all(re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", w) for w in words):
-    for word in words:
-        name, _, value = word.partition("=")
-        if (name == wanted
-                and value.strip("\"" + chr(39)).lower() in ("1", "true")):
-            sys.exit(0)
-sys.exit(1)' "$1" 2>/dev/null
+  push_env_enabled "$1"
 }
 
 if env_prefix_enabled PAYLOAD_GATE_ACCEPT; then

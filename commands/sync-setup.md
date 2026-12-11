@@ -15,6 +15,7 @@ so fixing something by editing the repo's copy accomplishes nothing — the next
 sync reverts it. `sync.py` refuses
 (exit 2) when a destination matches neither the incoming content nor HEAD,
 which is what a hand edit looks like; `--allow-dirty` discards them on purpose.
+Exit 2 also covers every other could-not-run case (see Step 1).
 
 The same applies to the `SYNC-PRIVATE` markers (the `BEGIN` / `END` pair), which
 drop a private section from the published copy: **they belong in the live
@@ -36,9 +37,13 @@ cd ~/Dev/claude-code-setup && ./scripts/sync.py $0
 
 If `$0` is `--dry-run` or `--audit-only`, stop after this step.
 
-If it exits 2 refusing to overwrite hand edits, do not reach for
-`--allow-dirty` first. Read the named files: the change they carry is usually
-one that belongs in `~/.claude/`, and porting it there is the fix.
+If it exits 2, the sync could not run: never read that as clean. Read the
+`ERROR` line. A refusal to overwrite hand edits: do not reach for
+`--allow-dirty` first; read the named files, whose change usually belongs in
+`~/.claude/`, and port it there. Unbalanced private-region markers: fix them in
+the live source. A config error (missing or unreadable file, a key left null, a
+regex that does not compile, no `audit_patterns`, no file matching `file_map`):
+fix the gitignored `anonymization.yaml`. Nothing was written in any of these cases.
 
 If it exits 1, the audit gate found a pattern that must not be published, and
 nothing gets committed. A hit in the would-be output means nothing was
@@ -66,7 +71,7 @@ Read `~/Dev/claude-code-setup/README.md` and verify these match reality:
 1. **Commands count** in `<summary><strong>Commands (N)</strong>` — count files in `~/.claude/commands/*.md`
 2. **Agents count** in `<summary><strong>Agents (N)</strong>` — count files in `~/.claude/agents/*.md`
 3. **Skills count** in `<summary><strong>Skills (N)</strong>` — count files matching `~/.claude/skills/*/SKILL.md`, excluding any skill directory that contains an `UPSTREAM.md` (vendored third-party copies: credited in README "Third-party skills I use", never published, never counted; `skills/synced/` nests deeper and is never published either)
-4. **Hooks count** in `<summary><strong>Hooks (N)</strong>` — count `~/.claude/hooks/*/hook.sh`, one per hook, the same glob `generate_workflow_guide.py` uses. Not `hooks/**/*.sh`: that also counts `hooks/lib/`, which holds shared helpers, not hooks
+4. **Hooks count** in `<summary><strong>Hooks (N)</strong>` — count `~/.claude/hooks/*/hook.sh`, one per hook. This counts every hook shipped on disk, including one registered only per repository (`stop-tests`); `generate_workflow_guide.py` lists only the hooks registered in the global `settings.json`, so the guide can show fewer. Not `hooks/**/*.sh`: that also counts `hooks/lib/`, which holds shared helpers, not hooks
    **Mods count** in `<summary><strong>Mods (N)</strong>` — count `~/.claude/mods/*/.claude-plugin/plugin.json`, one per mod, the same glob `generate_workflow_guide.py` uses (a folder without a manifest is not a mod)
 4b. **README pitch block** — `facts_fr` / `facts_en` in the `<!-- portfolio … -->` comment at the top of README.md
    restate the same counts in prose ("N commandes, N agents, N hooks…").

@@ -21,7 +21,8 @@ You are a documentation and git hygiene auditor. Run every step of this checklis
 
 Before making any commit, run `git status --porcelain`:
 - If **anything is already staged**, skip this repo entirely and report it — do not commit on top of someone else's staged work.
-- If only unstaged changes exist (working tree dirty but nothing staged), proceed, but commit with an explicit pathspec naming only the files this checklist touched (e.g. `git commit -m "..." -- README.md .gitignore`), never a bare `git commit` that could sweep in unrelated changes.
+- If only unstaged changes exist (working tree dirty but nothing staged), proceed, but stage only the files this checklist touched (`git add README.md .gitignore`, `git rm -r --cached <plan files>`) and then run a plain `git commit -m "..."`: with nothing else staged, it commits exactly those. Never `git add -A`, never `git commit -a`. A pathspec commit (`git commit -- <path>`) is refused for a path just untracked with `git rm --cached` and for a newly created file, so do not use one.
+- After each commit, run `git status --porcelain` again: a line whose first column is not a space or `?` is something still staged. Report it; do not claim the step done.
 
 ## 1. Plan files cleanup
 

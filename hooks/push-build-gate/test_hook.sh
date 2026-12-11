@@ -25,6 +25,10 @@
 set -u
 
 HOOK="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hook.sh"
+# macOS's own bash 3.2 by default, not whichever `bash` PATH finds first
+# (Homebrew's bash 5 here): the hook has to hold on the oldest shell that can
+# run it. Override with HOOK_BASH=bash to exercise the PATH one.
+HOOK_BASH="${HOOK_BASH:-/bin/bash}"
 # `cd ... && pwd -P`, not a bare `mktemp -d`: on macOS /var is a symlink to
 # /private/var, and the hook now resolves every repo through `git rev-parse
 # --show-toplevel`, which reports the PHYSICAL path. Comparing that against
@@ -56,7 +60,7 @@ FAIL=0
 run_hook() {
   local cwd="$1" cmd="$2"
   jq -n --arg cwd "$cwd" --arg cmd "$cmd" \
-    '{cwd: $cwd, tool_input: {command: $cmd}}' | bash "$HOOK" 2>/dev/null
+    '{cwd: $cwd, tool_input: {command: $cmd}}' | "$HOOK_BASH" "$HOOK" 2>/dev/null
 }
 
 # Same payload construction as run_hook, but stderr is kept — several D11
@@ -66,7 +70,7 @@ run_hook() {
 run_hook_capture_stderr() {
   local cwd="$1" cmd="$2"
   jq -n --arg cwd "$cwd" --arg cmd "$cmd" \
-    '{cwd: $cwd, tool_input: {command: $cmd}}' | bash "$HOOK" 2>&1 >/dev/null
+    '{cwd: $cwd, tool_input: {command: $cmd}}' | "$HOOK_BASH" "$HOOK" 2>&1 >/dev/null
 }
 
 expect_exit() {
@@ -311,7 +315,7 @@ SLOW_TICK=$(fixture slow-tick 'sleep 3007' '-')
 START=$(date +%s)
 OUT=$(jq -n --arg cwd "$SLOW_TICK" --arg cmd "git push" \
   '{cwd: $cwd, tool_input: {command: $cmd}}' \
-  | PATH="$SLOW_TICK_BIN:$PATH" PUSH_GATE_DEADLINE=3 bash "$HOOK" 2>&1 >/dev/null)
+  | PATH="$SLOW_TICK_BIN:$PATH" PUSH_GATE_DEADLINE=3 "$HOOK_BASH" "$HOOK" 2>&1 >/dev/null)
 GOT=$?
 ELAPSED=$(( $(date +%s) - START ))
 rm -rf "$SLOW_TICK_BIN"
@@ -354,7 +358,7 @@ LATE_FAIL_BIN=$(slow_sleep_bin 4)
 LATE_FAIL=$(fixture late-fail 'sleep 2.5; exit 1' '-')
 OUT=$(jq -n --arg cwd "$LATE_FAIL" --arg cmd "git push" \
   '{cwd: $cwd, tool_input: {command: $cmd}}' \
-  | PATH="$LATE_FAIL_BIN:$PATH" PUSH_GATE_DEADLINE=2 bash "$HOOK" 2>&1 >/dev/null)
+  | PATH="$LATE_FAIL_BIN:$PATH" PUSH_GATE_DEADLINE=2 "$HOOK_BASH" "$HOOK" 2>&1 >/dev/null)
 GOT=$?
 rm -rf "$LATE_FAIL_BIN"
 if [ "$GOT" = 2 ] && printf '%s' "$OUT" | grep -qF "build FAILED in $LATE_FAIL (exit 1)"; then
@@ -687,7 +691,7 @@ NOLIB=$(fixture nolib 'echo built' '-')
 NOLIB_STAGE=$(mktemp -d)
 cp "$HOOK" "$NOLIB_STAGE/hook.sh"
 OUT=$(jq -n --arg cwd "$NOLIB" --arg cmd "git push" \
-  '{cwd: $cwd, tool_input: {command: $cmd}}' | bash "$NOLIB_STAGE/hook.sh" 2>&1 >/dev/null)
+  '{cwd: $cwd, tool_input: {command: $cmd}}' | "$HOOK_BASH" "$NOLIB_STAGE/hook.sh" 2>&1 >/dev/null)
 GOT=$?
 rm -rf "$NOLIB_STAGE"
 if [ "$GOT" = 1 ] && printf '%s' "$OUT" | grep -qF "push-build-gate: cannot load"; then
@@ -763,6 +767,46 @@ expect_filtered 0 - "a package path with an apostrophe is read, not blocked" "$F
 TPL=$(fixture tplrepo 'echo built' '-')
 mkdir -p "$TPL/templates"; printf '{ "name": {{name}} }' > "$TPL/templates/package.json"; git -C "$TPL" add templates/package.json
 expect_filtered 1 "NOT GATED" "an unreadable NESTED package.json is reported, not blocking" "$FULL_PATH" "$TPL" "git push"
+
+# --- Every push shape git accepts is gated (overnight 2026-12-09) -------------
+# Regression: 02f4594 — the match accepted at most one `-C <path>` between
+# `git` and `push`, so `--no-pager`, `-c k=v`, `--git-dir`, or a second option
+# after `-C` skipped the build at exit 0. The per-shape parse lives in
+# hooks/lib/test_resolve-repo.sh; these drive the whole hook end to end.
+FB="$ROOT/failbuild"
+SPACED="$ROOT/fail build"; mkdir -p "$SPACED"; git -C "$SPACED" init -q
+printf '{"scripts":{"build":"exit 1"}}' > "$SPACED/package.json"
+expect_exit 2 "git -c k=v -C <repo> push blocks"          "$ROOT" "git -c core.foo=bar -C $FB push"
+expect_exit 2 "git -C <repo> -c k=v push blocks"          "$ROOT" "git -C $FB -c push.default=current push origin main"
+expect_exit 2 "git --no-pager push blocks"                "$FB"   "git --no-pager push"
+expect_exit 2 "git --git-dir <repo>/.git push blocks"     "$ROOT" "git --git-dir $FB/.git push"
+expect_exit 2 "quoted -C path with a space blocks"        "$ROOT" "git -C \"$SPACED\" push"
+expect_exit 2 "relative -C resolves against the payload cwd" "$ROOT" "git -C failbuild push"
+expect_exit 2 "cd <repo>; git push blocks"                "$ROOT" "cd $FB; git push"
+expect_exit 0 "git log --grep push is not gated"          "$FB"   "git log --grep push"
+expect_exit 0 "echo git push is not gated"                "$FB"   "echo git push"
+expect_exit 0 "a commit message naming push is not gated" "$FB"   "git commit -m \"git -c x=y push is gated now\""
+expect_exit 0 "TEST_GATE_SKIP=1 honoured on git -c x=y push" "$ROOT/failtest" "TEST_GATE_SKIP=1 git -c x=y push"
+expect_exit 2 "TEST_GATE_SKIP in an earlier command still blocks" "$ROOT/failtest" "echo TEST_GATE_SKIP=1 && git -c x=y push"
+OUT=$(run_hook_capture_stderr "$ROOT" "git -C \"\$REPO\" push"); GOT=$?
+if [ "$GOT" = 2 ] && printf '%s' "$OUT" | grep -qF "push BLOCKED"; then
+  PASS=$((PASS + 1)); printf '  ok    a push whose target is an expansion blocks, and says why\n'
+else
+  FAIL=$((FAIL + 1)); printf '  FAIL  unresolvable target — expected exit 2 and "push BLOCKED", got exit %s: %s\n' "$GOT" "$OUT"
+fi
+
+# Regression: ecb4764 — review round 2: each exited 0 on a red repo.
+expect_exit 2 "env -C <red repo> git push from a green cwd blocks" "$ROOT/passtest" "env -C $FB git push"
+expect_exit 2 "/usr/bin/time git push blocks"             "$FB"   "/usr/bin/time -p git push"
+expect_exit 2 "a heredoc script fed to bash blocks"       "$ROOT" "bash <<'EOF'
+cd $FB
+git push
+EOF"
+expect_exit 2 "a pipe into bash blocks"                   "$ROOT/passtest" "echo 'git push' | bash"
+expect_exit 2 "an unknown wrapper in front of git push blocks" "$ROOT/passtest" "with-retry 3 git push"
+expect_exit 0 "a heredoc fed to cat is not gated"         "$FB"   "cat > /dev/null <<'EOF'
+git push
+EOF"
 
 echo
 printf '%s passed, %s failed\n' "$PASS" "$FAIL"
