@@ -1,6 +1,6 @@
 ---
 description: New-model setup review — derive every model pin and headless job from the tree, add the new model's effort entry, re-test prompts and design scaffolding tuned for the previous model. Proposes; commits nothing without the owner.
-argument-hint: "<new model id> [previous model id]  (e.g. claude-opus-5-5 claude-opus-5)"
+argument-hint: "<new model id> [previous model id]  (e.g. claude-opus-5-6 claude-opus-5-5)"
 allowed-tools: Read, Write, Edit, Bash, Glob, Grep, Agent, Skill
 ---
 
@@ -29,7 +29,7 @@ while IFS= read -r f; do targets+=("$f"); done \
   < <(find "$HOME/Library/LaunchAgents" -maxdepth 1 -name 'com.example.*.plist')
 for d in "$HOME"/Dev/*/; do
   case "$(basename "$d")" in my-encyclopedia-app|my-bible-app|my-facilitation-app) continue ;; esac
-  for s in scripts src tools options docs/triggers .claude/agents; do
+  for s in bin scripts src tools options docs/triggers .claude/agents; do
     [ -e "$d$s" ] && targets+=("$d$s")
   done
 done

@@ -53,7 +53,7 @@ set -euo pipefail
 export LC_ALL=C.UTF-8
 
 FENETRE_JOURS=7
-MODELE=claude-opus-5-5
+MODELE=claude-opus-5-6
 EFFORT=medium
 DELAI_S=600
 MAX_PROPOSITIONS=8
