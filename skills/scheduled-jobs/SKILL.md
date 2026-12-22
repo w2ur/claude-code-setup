@@ -171,7 +171,15 @@ dependency trees** — `my-editor-app/node_modules` (the stemmer) and
 `my-editor-app/tools/index/node_modules` (the model runtime); the script checks both and
 exits 2 without them, so list this job before deleting either. LaunchAgent because the tool calls
 `claude -p` (OAuth in the login keychain) and reads the Google Drive File Provider
-mount, which exists only in the GUI session. **The per-run extraction cap lives in
+mount, which exists only in the GUI session. **A `.pages` is read from its own
+archive, never through the Pages application**: sandboxed Pages answers a scripted
+`open` of a file it has never opened through LaunchServices (a Finder duplicate, a file
+synced from another device) with nothing at all, no error and no document, and a modal
+dialog in it times out every AppleEvent until someone clicks. Do not bring Pages back as
+a fallback: opening the file through LaunchServices and then retrying the scripted open
+raised such a dialog on its second trial. The reader refuses a damaged or unrecognised
+file (exit 2) rather than return a shorter text, but skips footnotes, text boxes and
+tables: extend the reader for those, never Pages; the tool's README owns both lists. **The per-run extraction cap lives in
 the script, not the plist**: an unattended run must be cost-bounded, and a backlog
 shows up as `differes` in the journal and drains over the following runs. Notifies through
 `notifier.sh` **only on exit 1 or 2**, with journal counts as the body, never a path
