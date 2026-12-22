@@ -26,6 +26,7 @@ import glob
 import json
 import logging
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -149,6 +150,30 @@ def discover_files(source: Path, file_map: dict, skip_patterns: list[str]) -> li
             pairs.append((match_path, dest))
 
     return pairs
+
+
+# ── Executable bit ──────────────────────────────────────────────
+
+
+def exec_bit_differs(src: Path, dest: Path) -> bool:
+    """Whether dest lacks (or wrongly has) the bit git records for src."""
+    return bool(src.stat().st_mode & stat.S_IXUSR) != bool(dest.stat().st_mode & stat.S_IXUSR)
+
+
+def copy_exec_bit(src: Path, dest: Path) -> None:
+    """Make dest executable if and only if src is.
+
+    The published docs run scripts by bare path, so a copy without the bit
+    fails with "Permission denied". write_text never carries it over.
+    """
+    if not exec_bit_differs(src, dest):
+        return
+    mode = dest.stat().st_mode
+    src_mode = src.stat().st_mode
+    if src_mode & stat.S_IXUSR:
+        dest.chmod(mode | (src_mode & 0o111))
+    else:
+        dest.chmod(mode & ~0o111)
 
 
 # ── Private-region redaction ────────────────────────────────────
@@ -892,7 +917,7 @@ def run_sync(
             if current is None:
                 status = "would create"
                 stale += 1
-            elif anonymized != current:
+            elif anonymized != current or exec_bit_differs(src, dest):
                 status = "would update"
                 stale += 1
             else:
@@ -901,6 +926,7 @@ def run_sync(
         else:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(anonymized, encoding="utf-8")
+            copy_exec_bit(src, dest)
             copied += 1
             log.info("  %s → %s (%d replacements)", rel_src, rel_dest, count)
 

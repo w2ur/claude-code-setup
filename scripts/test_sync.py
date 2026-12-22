@@ -13,6 +13,7 @@ Run with: pytest scripts/test_sync.py
 from __future__ import annotations
 
 import json
+import stat
 import subprocess
 from pathlib import Path
 
@@ -706,3 +707,40 @@ def test_own_hooks_only_skips_malformed_entries_instead_of_raising(hooks):
 
 def test_own_hooks_only_of_a_non_mapping_is_empty():
     assert sync.own_hooks_only(["not", "a", "mapping"]) == {}
+
+
+# ── Executable bit ──────────────────────────────────────────────
+
+
+def _is_executable(path: Path) -> bool:
+    return bool(path.stat().st_mode & stat.S_IXUSR)
+
+
+def test_sync_carries_the_executable_bit(tmp_path, monkeypatch, caplog):
+    # Regression: destinations were written with write_text alone, so every
+    # published script landed as mode 100644 and a hook registered by bare path
+    # failed with "Permission denied" (exit 126, which a Stop hook ignores).
+    source, repo = _repo(tmp_path, monkeypatch)
+    script, plain = source / "commands" / "run.md", source / "commands" / "note.md"
+    script.write_text("run\n", encoding="utf-8")
+    plain.write_text("note\n", encoding="utf-8")
+    script.chmod(0o755)
+    _sync(source, repo)
+    published = repo / "commands" / "run.md"
+    assert _is_executable(published)
+    assert not _is_executable(repo / "commands" / "note.md")
+
+    # Same content, lost bit: a preview must report it as stale.
+    published.chmod(0o644)
+    caplog.clear()
+    with caplog.at_level("INFO"):
+        _sync(source, repo, dry_run=True)
+    assert "Stale:        1 " in caplog.text
+    assert not _is_executable(published)
+
+    # A real run repairs it, and follows the source when the bit is dropped.
+    _sync(source, repo)
+    assert _is_executable(published)
+    script.chmod(0o644)
+    _sync(source, repo)
+    assert not _is_executable(published)
