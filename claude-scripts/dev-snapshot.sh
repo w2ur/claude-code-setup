@@ -116,6 +116,7 @@
 # clean exit pushes no "recovered" and keeps the state, and its failure
 # pushes without reading or writing the state.
 #   COOLDOWN_DAYS (7) — a persistent failure still reminds once a week, so it
+#                      (compared with half a day of slack, see COOLDOWN_SLACK),
 #                      cannot fall silent for good, without training the
 #                      owner to swipe the nightly push away.
 #
@@ -165,6 +166,12 @@ EVICTED_REPLACED=0
 . "$(dirname "${BASH_SOURCE[0]}")/push-text.sh"
 NOTIFY_STATE="${DEV_SNAPSHOT_NOTIFY_STATE:-${HOME:-}/.claude/dev-snapshot.notify-state}"
 COOLDOWN_DAYS="${DEV_SNAPSHOT_COOLDOWN_DAYS:-7}"
+# Half a day shaved off the cooldown comparison, for two reasons. The stamp is
+# taken at the END of a run and run length varies by hours (13,945 s on 14/12,
+# 24,507 s on 21/12), so a strict 7-day compare missed the weekly reminder by
+# 4 s on 20/12. And the job runs once a night, so any slack under a day cannot
+# cause two pushes within one cooldown.
+COOLDOWN_SLACK=43200
 # Set before the trap can fire; the argument parser below may raise it.
 DRY_RUN=0
 
@@ -188,7 +195,7 @@ notify_failure() {
     IFS=$'\t' read -r prev_key prev_at < "$NOTIFY_STATE" || true
   fi
   case "$prev_at" in ''|*[!0-9]*) prev_at=0 ;; esac
-  if [ "$prev_key" = "$key" ] && [ $(( now - prev_at )) -lt $(( COOLDOWN_DAYS * 86400 )) ]; then
+  if [ "$prev_key" = "$key" ] && [ $(( now - prev_at )) -lt $(( COOLDOWN_DAYS * 86400 - COOLDOWN_SLACK )) ]; then
     echo "notification skipped: same cause as $(date -r "$prev_at" '+%Y-%m-%d'), cooldown ${COOLDOWN_DAYS}d" >&2
     return 0
   fi

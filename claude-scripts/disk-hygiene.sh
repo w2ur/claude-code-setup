@@ -44,7 +44,8 @@ TASKS_DAYS=7            # tasks/ entries older than this are deleted.
                         # "keep entries with a live session" rule would
                         # delete everything.
 SESSION_WATCH_DAYS=1    # state/session-watch/ -- dead agent-fleet session
-                        # files. A live session rewrites its file every 15 s,
+                        # files, and the desk mod's two caches, which any open
+                        # session writes again. A live one does so every 15 s,
                         # so a day of silence is death; mtime alone decides.
                         # find -mtime +N rounds down: this matches files at
                         # least 48 h old, not 24 h.
@@ -761,7 +762,9 @@ except Exception: print('')" "$f" 2>/dev/null)"
     fi
   done < <(find "$dir" -mindepth 1 -maxdepth 1 -name '*.json' -print | sort)
 
-  [ "$orphans" -eq 0 ] && print_comment "payload-baselines: $(find "$dir" -name '*.json' | wc -l | tr -d ' ') baseline(s), no orphans -- nothing to do (never expired by age, see comment in script)"
+  if [ "$orphans" -eq 0 ]; then
+    print_comment "payload-baselines: $(find "$dir" -name '*.json' | wc -l | tr -d ' ') baseline(s), no orphans -- nothing to do (never expired by age, see comment in script)"
+  fi
 }
 
 do_plugins() {

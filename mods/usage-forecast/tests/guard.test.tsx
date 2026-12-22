@@ -166,26 +166,41 @@ test('a calm window leaves the band to the open panel', async ($, on) => {
   await ui.unmount()
 })
 
-test('the panel answer opens, then closes, this tab', async ($, on) => {
+test('/panel opens no tab here, and quiets the band while it is up', async ($, on) => {
   const opens: string[] = []
-  const closes: string[] = []
   let text = 'Panel opened.'
+  on('clock.now', () => ({ value: 0 }))
+  on('ui.panes', () => ({ value: [] }))
+  engineBand(on)
+  on('session.measure', (_, e) => ({ changed: e.changed }))
   on('command.run', { command: 'panel' }, () => ({ text }))
   on('ui.open', (_, e) => {
     opens.push(e.id)
     return { value: { isPlaced: true } }
   })
-  on('ui.close', (_, e) => {
-    closes.push(e.id)
-    return { value: undefined }
-  })
-  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: [] } }))
-
+  await measure($, 30)
   await $.command.run(commandRun('panel'))
+  let ui = await $.ui.mount(BAND)
+  expect(await ui.find({ type: 'Text', text: /^5h $/ })).toBeUndefined()
+  await ui.unmount()
   text = 'Panel closed.'
   await $.command.run(commandRun('panel'))
+  ui = await $.ui.mount(BAND)
+  expect(await ui.find({ type: 'Text', text: /^5h $/ })).toBeDefined()
+  await ui.unmount()
+  expect(opens).toEqual([])
+})
+
+test('/limits opens the pane', async ($, on) => {
+  const opens: string[] = []
+  on('ui.panes', () => ({ value: [] }))
+  on('ui.open', (_, e) => {
+    opens.push(e.id)
+    return { value: { isPlaced: true } }
+  })
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: [] } }))
+  await $.command.run(commandRun('limits'))
   expect(opens).toEqual(['limits'])
-  expect(closes).toEqual(['limits'])
 })
 
 test('the pane draws a gauge per window and the guard state', async ($, on) => {

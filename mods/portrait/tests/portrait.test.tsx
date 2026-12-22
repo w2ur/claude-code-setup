@@ -44,6 +44,8 @@ const memory = (type: string, description: string) => `---\nname: x\ndescription
 const at = (month: number, day: number) => new Date(2026, month - 1, day, 12).getTime()
 
 type Disk = {
+  // Runs once, while the size check is under way.
+  during?: () => Promise<void>
   files: Map<string, { text: string; mtimeMs: number }>
   runs: { argv: string[]; env: Record<string, string> | undefined }[]
   writes: { path: string; text: string }[]
@@ -134,14 +136,17 @@ function world(on: On, options: { isPortrait?: boolean } = {}): Disk {
     return { value: [...names].map(([name, kind]) => ({ name, kind, size: 0, mtimeMs: 0, isLink: false })) }
   })
   on('fs.write', (_, e) => {
+    // A conditional write: 0 is "only while absent".
+    if (e.ifVersion !== undefined && disk.files.has(e.path)) return { value: { isSet: false, version: 1 } }
     if (disk.isRestoreBroken && e.path === PORTRAIT && disk.writes.some(w => w.path === PORTRAIT)) throw new Error('EACCES')
     disk.writes.push({ path: e.path, text: e.text })
     disk.files.set(e.path, { text: e.text, mtimeMs: at(5, 5) })
+    if (e.ifVersion !== undefined) return { value: { isSet: true, version: 1 } }
 
     return { value: undefined }
   })
   on('env.get', () => ({ value: '/fakehome' }))
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     disk.runs.push({ argv: [...e.argv], env: e.init?.env })
     const done = (exitCode: number, stdout: string) => ({
       value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
@@ -153,6 +158,9 @@ function world(on: On, options: { isPortrait?: boolean } = {}): Disk {
 
       return done(isThere ? 0 : 1, '')
     }
+    const during = disk.during
+    disk.during = undefined
+    await during?.()
     const size = disk.files.get(PORTRAIT)?.text.length ?? 0
     const exit = disk.limit !== undefined && size >= disk.limit ? 1 : disk.exit
 
@@ -219,9 +227,9 @@ test('the pane starts at the first key point and leaves "Qui il est" out', { opt
   expect(out.join('\n')).not.toContain('Qui il est')
 })
 
-test('/portrait tout shows the whole portrait', { options: OPTIONS }, async ($, on) => {
+test('/portrait entier shows the whole portrait', { options: OPTIONS }, async ($, on) => {
   world(on)
-  await open($, 'tout')
+  await open($, 'entier')
   expect((await lines($)).join('\n')).toContain('Qui il est')
 })
 
@@ -272,7 +280,7 @@ test('the footer is the check line without the portrait path, run once per comma
 test('a second /portrait redraws without a second opening', { options: OPTIONS }, async ($, on) => {
   const disk = world(on)
   await open($)
-  await $.command.run(commandRun('tout'))
+  await $.command.run(commandRun('entier'))
   expect(disk.opens).toEqual(['portrait'])
   expect((await lines($)).join('\n')).toContain('Qui il est')
 })
@@ -383,6 +391,48 @@ test('applique of one number leaves the other lines out of the portrait', { opti
   expect(text).not.toContain('À ranger')
   expect(text).toContain('Troisième point')
   expect(disk.files.get(DONE)?.text.split('\n')[0]).toBe('appliquées: 2')
+})
+
+test('/portrait tout applies every sheet, leaves a stale line out and says so', { options: OPTIONS }, async ($, on) => {
+  const disk = world(on)
+  withProposal(disk)
+  disk.files.set(PORTRAIT, { text: PORTRAIT_TEXT.replace('Deuxième point, inventé pour les tests.', 'Réécrit à la main.'), mtimeMs: at(1, 1) })
+  const later = PROPOSAL.replace(DATE, '2026-12-01')
+  disk.files.set(later, { text: '1. [+] Un second fait inventé. — demo.md\n', mtimeMs: at(4, 1) })
+  await open($)
+  const { text } = (await $.command.run(commandRun('tout'))) as { text: string }
+  expect(text).toContain('appliquées : 1, 3 ; laissées, le portrait a changé : 2')
+  expect(text).toContain('2026-12-01 : appliquées : 1')
+  const now = portraitNow(disk)!
+  for (const piece of ['Un fait neuf inventé pour le test.', 'Un second fait inventé.', 'Réécrit à la main.']) expect(now).toContain(piece)
+  expect(now).not.toContain('Troisième point')
+  expect(disk.files.has(PROPOSAL) || disk.files.has(later)).toBe(false)
+  expect(((await $.command.run(commandRun('tout'))) as { text: string }).text).toBe('aucune proposition en attente')
+})
+
+test('/portrait tout over the threshold puts the portrait back and keeps the sheet', { options: OPTIONS }, async ($, on) => {
+  const disk = world(on)
+  withProposal(disk)
+  disk.files.set(PROPOSAL, { text: `1. [+] ${'long '.repeat(30)} — demo.md\n`, mtimeMs: at(4, 1) })
+  disk.limit = PORTRAIT_TEXT.length + 5
+  await open($)
+  expect(((await $.command.run(commandRun('tout'))) as { text: string }).text).toContain('refusé : portrait au-dessus du seuil')
+  expect(portraitNow(disk)).toBe(PORTRAIT_TEXT)
+  expect(disk.files.has(PROPOSAL)).toBe(true)
+})
+
+test('/portrait tout asked twice at once adds each fact once', { options: OPTIONS }, async ($, on) => {
+  const disk = world(on)
+  withProposal(disk)
+  await open($)
+  // The second press lands while the check of the first is running.
+  let second = ''
+  disk.during = async () => {
+    second = ((await $.command.run(commandRun('tout'))) as { text: string }).text
+  }
+  await $.command.run(commandRun('tout'))
+  expect(second).toContain('application en cours ou interrompue')
+  expect(portraitNow(disk)!.split('Un fait neuf inventé pour le test.').length - 1).toBe(1)
 })
 
 test('ecarte moves the proposition and leaves the portrait untouched', { options: OPTIONS }, async ($, on) => {
@@ -929,9 +979,9 @@ const frenchIn = (out: readonly string[]): string[] => {
   return FRENCH.filter(word => all.includes(word))
 }
 
-const FR_VERBS = { apply: 'applique', discard: 'ecarte', all: 'tout', picks: '1 2' }
+const FR_VERBS = { apply: 'applique', discard: 'ecarte', all: 'entier', picks: '1 2' }
 // Only the `+` item: the `~` one quotes the French portrait.
-const EN_VERBS = { apply: 'apply', discard: 'discard', all: 'all', picks: '1' }
+const EN_VERBS = { apply: 'apply', discard: 'discard', all: 'whole', picks: '1' }
 
 // An English portrait, as invented as the French one.
 const PORTRAIT_EN = `# Test portrait
@@ -975,7 +1025,7 @@ test('en: the whole tour carries no French phrase', { options: EN }, async ($, o
   expect(frenchIn(out)).toEqual([])
   const all = out.join('\n')
   expect(all).toContain('> /portrait  => Key points.')
-  expect(all).toContain('> /portrait all => Whole portrait.')
+  expect(all).toContain('> /portrait whole => Whole portrait.')
   expect(all).toContain('1000 / 4000 characters · 25% · 983 after proposals')
   expect(all).toContain('+100 chars over the threshold')
   expect(all).toContain('Size ')
@@ -1027,7 +1077,7 @@ test('en: the French verbs still work, and answer in English', { options: EN }, 
   const disk = worldEn(on)
   withProposal(disk)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  expect(((await $.command.run(commandRun('tout'))) as { text?: string }).text).toBe('Whole portrait.')
+  expect(((await $.command.run(commandRun('entier'))) as { text?: string }).text).toBe('Whole portrait.')
   expect(((await $.command.run(commandRun(`ecarte ${DATE}`))) as { text?: string }).text).toBe(`proposal from ${DATE} discarded`)
 })
 
@@ -1035,7 +1085,7 @@ test('fr: the English verbs work too, and answer in French', { options: OPTIONS 
   const disk = world(on)
   withProposal(disk)
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  expect(((await $.command.run(commandRun('all'))) as { text?: string }).text).toBe('Portrait entier.')
+  expect(((await $.command.run(commandRun('whole'))) as { text?: string }).text).toBe('Portrait entier.')
   expect(((await $.command.run(commandRun(`discard ${DATE}`))) as { text?: string }).text).toBe(`proposition du ${DATE} écartée`)
 })
 

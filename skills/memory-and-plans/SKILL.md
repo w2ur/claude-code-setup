@@ -12,7 +12,7 @@ The rules live in `~/.claude/CLAUDE.md`. This skill holds the mechanics.
 
 | system | location | holds |
 |---|---|---|
-| **auto-memory** | `~/.claude/projects/-Users-{username}-Dev/memory/`, indexed by `MEMORY.md` | session handoffs, durable cross-session knowledge — user preferences, project state, feedback |
+| **auto-memory** | `~/.claude/projects/<project>/memory/`, one per project folder, indexed by its `MEMORY.md` | session handoffs, durable cross-session knowledge — user preferences, project state, feedback |
 | **per-agent memory** | `<project root>/.claude/agent-memory/<agent>/` | operational knowledge scoped to ONE agent: patterns, past corrections in that agent's domain |
 
 Do not duplicate across them.
@@ -98,6 +98,6 @@ The import is a tax on every session, and `claude-md-weight.sh` does not follow
 imported files. So `~/.claude/scripts/portrait-check.sh` bounds it, and owns the
 threshold: read the number there, never restate it here.
 
-The weekly consolidation (`portrait-consolide.sh`) only **proposes** changes drawn
-from the week's auto-memories; it never writes the portrait. The owner applies or
+The monthly consolidation (`portrait-consolide.sh`) only **proposes** changes drawn
+from the month's auto-memories; it never writes the portrait. The owner applies or
 dismisses each proposal from `/portrait`, where the size check runs after the write.

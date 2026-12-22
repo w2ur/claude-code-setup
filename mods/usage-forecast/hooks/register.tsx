@@ -46,6 +46,7 @@ const guard = atom({ plugin: 'usage-forecast', key: 'guard' } as const, { agents
 // starts it over from zero, which reads as the pane filling up again.
 const drawn = new Map<string, number>()
 let isGliding = false
+let isPanelUp = false
 // One question per turn: parallel Agent calls share the pending answer.
 let decision: Promise<boolean> | undefined
 let lastStatus: string | undefined
@@ -116,15 +117,28 @@ async function observe($: EngineInterface, limit: SessionRateLimit, now: number)
   }
 }
 
-async function observeAll($: EngineInterface, limits: readonly SessionRateLimit[]): Promise<UsageWindowView[]> {
+async function observeAll($: EngineInterface, limits: readonly SessionRateLimit[], isFresh = true): Promise<UsageWindowView[]> {
   const now = await $.clock.now()
   const views: UsageWindowView[] = []
   for (const limit of limits) views.push(await observe($, limit, now))
   lastRiseSeen = views.reduce<number | undefined>((m, v) => (v.lastRiseAt === undefined ? m : Math.max(m ?? 0, v.lastRiseAt)), undefined)
   await update($, windows, () => views)
   await say($, armedBy(views, now))
+  // What the session remembers has no date: only a new reading is shared.
+  if (isFresh) await share($, views, now).catch(() => undefined)
 
   return views
+}
+
+// The desk mod draws the account's limits in every session, idle ones too, so
+// each reading is left where all of them can read it. The last writer wins: a
+// reading is made when the engine reports it, so the last is the newest.
+async function share($: EngineInterface, views: readonly UsageWindowView[], now: number): Promise<void> {
+  const home = await $.env.get('HOME')
+  const dir = (await $.env.get('CLAUDE_CONFIG_DIR')) || (home ? `${home}/.claude` : '')
+  if (!dir.startsWith('/')) return
+  const windows = views.map(v => ({ kind: v.kind, percent: v.percent, resetsAt: v.resetsAt, ratePerHour: v.ratePerHour, lastRiseAt: v.lastRiseAt }))
+  await $.fs.write(`${dir}/state/session-watch/limits.json`, JSON.stringify({ at: now, windows }))
 }
 
 // The status line under the prompt carries the armed guard: it is the one
@@ -140,7 +154,7 @@ async function say($: EngineInterface, armed: Armed[]): Promise<void> {
 async function seed($: EngineInterface): Promise<void> {
   if ((await read($, windows)).length > 0) return
   const { rateLimits } = await $.session.usage()
-  if (rateLimits.length > 0) await observeAll($, rateLimits)
+  if (rateLimits.length > 0) await observeAll($, rateLimits, false)
 }
 
 const isPaneOpen = ($: EngineInterface): Promise<boolean> =>
@@ -287,7 +301,8 @@ export const register: Register = on => {
         if ((isSeen && (isGliding || isArmed || isRising || isStopping)) || (isArmed && beat % 4 === 0)) await update($, frame, n => n + 1)
       })().catch(() => undefined)
     })
-    if ((await $.store.get('paneOpen')) === true) void $.ui.open({ id: PANE, title: TITLE, columns: PANE_COLUMNS }).catch(() => undefined)
+    isPanelUp = (await $.store.get('isPanelUp').catch(() => false)) === true
+    await $.command.register({ name: 'limits', description: 'The usage limits in full: pace, projection and the fan-out guard' }).catch(() => undefined)
 
     return next(e)
   })
@@ -315,37 +330,57 @@ export const register: Register = on => {
     return deny === undefined ? next(e) : { deny }
   })
 
-  // The panel mod's /panel: its answer, at the bottom of the chain, says
-  // whether the panel opens or closes, and this tab follows it.
+  // Desk draws the limits in the panel, so this mod adds no tab there; it only
+  // notes whether the panel is up, since the band then has nothing to add.
   on('command.run', { command: 'panel' }, async ($, e, next) => {
     const answer = await next(e)
-    // The tab first: remembering it is secondary, and a store failure must not
-    // keep the tab from following. The panel's answer stands either way.
-    try {
-      if (answer.text === PANEL_OPENED) {
-        drawn.clear()
-        await seed($).catch(() => undefined)
-        await $.ui.open({ id: PANE, title: TITLE, columns: PANE_COLUMNS })
-        await $.store.set('paneOpen', true)
-      } else if (answer.text === PANEL_CLOSED) {
-        await $.ui.close({ id: PANE })
-        await $.store.set('paneOpen', false)
-      }
-    } catch {
-      // The tab is this mod's affair.
+    if (answer.text === PANEL_OPENED || answer.text === PANEL_CLOSED) {
+      isPanelUp = answer.text === PANEL_OPENED
+      await $.store.set('isPanelUp', isPanelUp).catch(() => undefined)
+      $.ui.invalidate('ui.render')
     }
 
     return answer
   })
 
+  // /desk opens and closes that same pane on its own.
+  on('command.run', { command: 'desk' }, async ($, e, next) => {
+    const answer = await next(e)
+    if (typeof answer.text === 'string' && answer.text.startsWith('Desk')) {
+      isPanelUp = answer.text !== 'Desk closed.'
+      await $.store.set('isPanelUp', isPanelUp).catch(() => undefined)
+      $.ui.invalidate('ui.render')
+    }
+
+    return answer
+  })
+
+  // Desk closed by hand: nothing draws the limits any more, the band does.
   on('ui.close', async ($, e, next) => {
-    if (e.id === PANE && e.origin.kind === 'person') await $.store.set('paneOpen', false)
+    if (e.id === 'desk' && e.origin.kind === 'person') {
+      isPanelUp = false
+      await $.store.set('isPanelUp', false).catch(() => undefined)
+      $.ui.invalidate('ui.render')
+    }
 
     return next(e)
   })
 
+  on('command.run', { command: 'limits' }, async $ => {
+    if (await isPaneOpen($)) {
+      await $.ui.close({ id: PANE })
+
+      return { text: 'Limits closed.' }
+    }
+    drawn.clear()
+    await seed($).catch(() => undefined)
+    await $.ui.open({ id: PANE, title: TITLE, columns: PANE_COLUMNS })
+
+    return { text: 'Limits opened.' }
+  })
+
   // Composes with any other band: this row on top, the chain's tree beneath.
-  // While the panel holds this tab the band stays away, save the armed guard,
+  // While the panel or this pane is up the band stays away, save the armed guard,
   // which shows whatever the panel is doing.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const views = await read($, windows)
@@ -354,7 +389,7 @@ export const register: Register = on => {
     const beat = await read($, frame)
     const now = await $.clock.now()
     const armed = armedBy(views, now)
-    const isBand = armed.length > 0 || !(await isPaneOpen($))
+    const isBand = armed.length > 0 || !(isPanelUp || (await isPaneOpen($)))
     if (!isBand) return next(e)
 
     const below = await next(e)

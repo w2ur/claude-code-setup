@@ -35,9 +35,9 @@ returns nothing here, so a plist without it inherits launchd's built-in
 `~/.local/share/fnm/aliases/default/bin` — **always the `aliases/default` symlink,
 never a `node-versions/<v>` path**, which one `fnm install` re-arms; `claude` from
 `~/.local/bin`; `gh` and `uv` from `/opt/homebrew/bin`. `jq` and `curl` are Apple's
-in `/usr/bin` and need nothing. **fnm's node is v24, Homebrew's is v26, and Vercel
-caps at 24** — falling through to the Homebrew binary builds on a version the deploy
-platform refuses. Check `which -a` before asserting a binary needs Homebrew.
+in `/usr/bin` and need nothing. **fnm's node is v24, the version the repos pin; Homebrew's
+is v26** — falling through to the Homebrew binary builds on another version than the
+one deployed. Check `which -a` before asserting a binary needs Homebrew.
 
 **Nothing scheduled here calls a bare `python3`.** A standalone script carries a PEP
 723 header and a `#!/usr/bin/env -S uv run --script` shebang, and the plist executes
@@ -88,6 +88,23 @@ the script as its child). Writing to a known path still works from bash —
 while one that lists fails. Do not "fix" it by granting Full Disk Access to
 `/bin/bash`: that hands every bash job full disk access.
 
+**A LaunchAgent's read does not download an evicted iCloud file; download it
+first, with a bound.** Measured 2026-12-21 with one-shot LaunchAgents, in both
+launch shapes (a uv script started through its shebang, and a bash parent
+running it): launchd starts the job with the process's dataless-materialisation
+policy off, so a plain read of an evicted file fails at once with `EDEADLK`
+(errno 11) — on every run of that experiment, with no hang and no `EPERM`; other
+iCloud operations fail differently (listing from bash above, rsync's mmap under
+`dev-snapshot`). A terminal session has the policy on (read there with
+`getiopolicy_np`) and downloads the file silently, so a manual run hides the bug. Two remedies
+passed in both shapes: `/usr/bin/brctl download <path>` followed by a bounded
+wait until the dataless flag clears (what `expositions.py` and graphe's
+`materialiser_tous` do), and `setiopolicy_np` switching the policy on at process
+start, which a child Python process inherits. A file still dataless when the
+wait ends is exit 2 (unknown), never an empty input. The dataless test is the
+`0x40000000` bit of `stat -f %Xf`; `brctl evict <path>` reproduces the state,
+and the check must be run under launchd — from a session it cannot fail.
+
 ## Per-job judgment
 
 **`tech-debt-triage`** — Phase 2 deep-review selections stay manual. Items flagged
@@ -96,7 +113,12 @@ while one that lists fails. Do not "fix" it by granting Full Disk Access to
 **`cleanup`** — runs `cleanup-cron.sh`, **not** `claude -p "/cleanup"`. `/cleanup`
 commits at Step 1, can fire `/sync-setup` at Step 4, and its CONFIRM tier is
 interactive by design — none of that is safe unattended. The wrapper covers **Step 0's
-AUTO tier only** and logs the rest as `owner action:`.
+AUTO tier only** and logs the rest as `owner action:`. Any run that could not run or measured nothing exits **2**; a sweep that does not
+converge exits 1; a run pushes once through `notifier.sh` (job name, exit code,
+cause words, never a path) on any non-zero exit, which at a monthly cadence is the
+monthly reminder.
+The exceptions are the refusals for a missing `push-text.sh` or a missing notifier: they
+cannot push, so only vigie's job-unknown reports them and a silent month is not a clean one.
 
 **`usage-watch`** — guards on `curl` and a uv-managed Python with a **fatal exit
 rather than a skip**, so a missing interpreter cannot be mistaken for a quiet week.
@@ -175,14 +197,16 @@ threads, never a label). The job's exit is the worse of the two. Verified under 
 with one-shot agents on 2026-11-24: a node child of the launchd-started bash reads the
 vault's `graphe.json` by path (unlike a listing), and the gate and a push run there.
 
-**`portrait`** — weekly consolidation of the owner portrait (`~/.claude/portrait.md`)
-from the week's auto-memories, via `portrait-consolide.sh`. **It proposes and never
+**`portrait`** — monthly consolidation of the owner portrait (`~/.claude/portrait.md`)
+from the month's auto-memories, via `portrait-consolide.sh`. **It proposes and never
 writes the portrait**: the portrait is imported into every session, so one wrong
 fact misleads all of them at once, and an unattended model must not be the one to
 put it there. It leaves a proposition file; the owner applies or dismisses it from
-`/portrait`, which runs `portrait-check.sh` after the write and restores the old text
-when the check refuses. **Sunday, after `graphe`**: the week's memories are closed,
-and the two model calls do not start in the same minute. LaunchAgent for the same
+`/portrait` (`/portrait tout` applies it whole), which runs `portrait-check.sh` after the write and restores the old text
+when the check refuses. **After `graphe`**: the two model calls do not start
+in the same minute. **Monthly and one sheet at a time**, the owner's choice of
+2026-12-21: weekly sheets piled up and contradicted each other, so an untreated
+sheet is handed to the next run and replaced by it. LaunchAgent for the same
 keychain reason as every `claude -p` job. The window, the pinned model and the call
 timeout live in the script; nothing calls the model when no memory is recent.
 Notifies through `notifier.sh` only on 1 or 2, counts only, never a proposed text.
@@ -264,7 +288,7 @@ which ships inside the `.crx`. **A 405 is exit 2, not exit 0.** Status reads cla
 quota — a test pins that six status reads around one analysis move the counter by
 exactly one, so watching the service cannot consume what it watches.
 
-**`expositions`** — a weekly French sheet in iCloud `Maison/` of the Paris exhibitions closing soon at the venues the owner follows, from the keyless Paris open-data API; no model, it never books or sends. **The API labels local clock times `+00:00`**: the calendar day is `date_end[:10]`, never a timezone conversion, which would move every 23:59:59 row to the next day. **`exports/json`, never `records`**, which silently caps at 100 rows. **A valid query on a broken source answers `200 []`**, so an empty window, a window with no `Expo` tag, or a window with no recognised exhibition is exit 2 (unknown), never "nothing closes"; a malformed date or a missing key is exit 2 too. **Exit 1 is unused on purpose**: closings are news, not a finding, and a weekly 1 would teach the reader to skip it. A failed run replaces only line 1 with a dated banner and keeps the previous list byte for byte, so a stale list never reads as this week's. **The venue list is a file beside the sheet, not in the script**, because the script is mirrored publicly by `/sync-setup` and the list is editable from the iPhone. Verified under launchd on 2026-12-11 (write into iCloud, and the 404 failure path). The script owns every number.
+**`expositions`** — a weekly French sheet in iCloud `Maison/` of the Paris exhibitions closing soon at the venues the owner follows, from the keyless Paris open-data API; no model, it never books or sends. **The API labels local clock times `+00:00`**: the calendar day is `date_end[:10]`, never a timezone conversion, which would move every 23:59:59 row to the next day. **`exports/json`, never `records`**, which silently caps at 100 rows. **A valid query on a broken source answers `200 []`**, so an empty window, a window with no `Expo` tag, or a window with no recognised exhibition is exit 2 (unknown), never "nothing closes"; a malformed date or a missing key is exit 2 too. **Exit 1 is unused on purpose**: closings are news, not a finding, and a weekly 1 would teach the reader to skip it. **Exit 2 pushes itself through `notifier.sh`** (job name, exit code, cause words, never a path or a venue; the push is inside the Python script because the plist runs the file directly, with no wrapper); a failed push is noted on the log line and never changes the exit code. A failed run replaces only line 1 with a dated banner and keeps the previous list byte for byte, so a stale list never reads as this week's. **The venue list is a file beside the sheet, not in the script**, because the script is mirrored publicly by `/sync-setup` and the list is editable from the iPhone. **Evicted iCloud files are downloaded before they are read**: a LaunchAgent cannot fault a dataless file back in (the read dies on EDEADLK, errno 11), so the venue file and the previous sheet are checked for the dataless flag, fetched with `brctl download` and waited for within a bound the script owns; still dataless is exit 2 `fichier iCloud non téléchargé`, and a failure line names the exception class and errno, never a path. Verified under launchd on 2026-12-11 (write into iCloud, and the 404 failure path). The script owns every number.
 
 **`netlify-plan-watch`** — the Netlify account is on the Legacy Free plan, which
 has no credits. On a credit plan each production deploy costs credits, and running

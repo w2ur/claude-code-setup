@@ -5,7 +5,7 @@ import { TYPES, activity, farben } from './farben'
 import type { MemoryType, Stamp } from './farben'
 import { STRINGS, langOf } from './strings'
 import type { Strings } from './strings'
-import { PANE_COLUMNS, cut, ease, rule } from './gfx'
+import { HUE, PANE_COLUMNS, cut, ease, rule } from './gfx'
 
 const PANE = 'portrait'
 // The strings of the `lang` option, set once by register.
@@ -44,10 +44,10 @@ type Memory = { date: string; type: string; description: string }
 // type, and the files modified per day over the last DAYS days (today last).
 type Recent = { shown: Memory[]; all: Stamp[]; days: number[] }
 // One pending proposition file: its date and its numbered lines, as written.
-type Proposal = { date: string; lines: string[] }
+type Proposal = { date: string; lines: string[]; blocked?: string }
 type Line = { text: string; tone?: Tone; isHeading?: boolean; dim?: boolean }
 
-// Set by each /portrait: `tout` shows the whole portrait instead of the key points.
+// Set by each /portrait: `entier` shows the whole portrait instead of the key points.
 let isWhole = false
 // The name the last run was typed under, so usage lines repeat what the owner typed.
 let typed = COMMAND
@@ -200,21 +200,32 @@ const TO_FILE = [STRINGS.fr.toFileHeading, STRINGS.en.toFileHeading]
 // display: the pane never shows it, so it stays the same in every language.
 const RETIRED_DISCARDED = 'écartée'
 const RETIRED_APPLIED = 'appliquées: '
+// The copy's first line while its items are being written: one that keeps it was
+// cut short, and the portrait may or may not hold them.
+const UNDER_WAY = 'en cours: '
 
 // Pending propositions, oldest first. Treated ones sit under `traitees/`, a
 // directory, so a listing of files leaves them out. A date already copied
 // there is treated too: a move whose removal failed leaves the original behind,
 // and applying it again would add every `+` twice.
-async function pending($: EngineInterface, dir: string): Promise<Proposal[]> {
-  const entries = await $.fs.list(dir).catch(() => [])
+const isUnderWay = ($: EngineInterface, copy: string): Promise<boolean> => $.fs.read(copy).then(x => String(x).startsWith(UNDER_WAY), () => false)
+
+// Undefined when the folder is there and cannot be read.
+async function pending($: EngineInterface, dir: string): Promise<Proposal[] | undefined> {
+  const entries = await $.fs.list(dir).catch(async () => ((await $.fs.exists(dir).catch(() => true)) ? undefined : []))
+  if (entries === undefined) return undefined
   const done = new Set((await $.fs.list(`${dir}/traitees`).catch(() => [])).map(e => e.name))
   const out: Proposal[] = []
   for (const entry of entries) {
-    const date = entry.kind === 'file' && !done.has(entry.name) ? PROPOSAL_NAME.exec(entry.name)?.[1] : undefined
+    const date = entry.kind === 'file' ? PROPOSAL_NAME.exec(entry.name)?.[1] : undefined
     if (date === undefined) continue
-    const text = await $.fs.read(`${dir}/${entry.name}`).catch(() => '')
-    const lines = (typeof text === 'string' ? text : '').split('\n').filter(l => l.trim() !== '')
-    out.push({ date, lines })
+    if (done.has(entry.name)) {
+      if (await isUnderWay($, `${dir}/traitees/${entry.name}`)) out.push({ date, lines: [t.interrupted(date)], blocked: t.interrupted(date) })
+      continue
+    }
+    const text = await $.fs.read(`${dir}/${entry.name}`).then(String, () => undefined)
+    if (text === undefined) out.push({ date, lines: [t.sheetUnreadable(date)], blocked: t.sheetUnreadable(date) })
+    else out.push({ date, lines: text.split('\n').filter(l => l.trim() !== '') })
   }
 
   return out.sort((a, b) => a.date.localeCompare(b.date))
@@ -317,18 +328,114 @@ async function retire($: EngineInterface, dir: string, date: string, text: strin
   )
 }
 
-type Verb = 'whole' | 'apply' | 'discard'
+type Verb = 'whole' | 'all' | 'apply' | 'discard'
 
-// The verb a word names, in either language: `tout`/`all`, `applique`/`apply`,
-// `ecarte`/`discard`.
+// The verb a word names, in either language: `entier`/`whole`, `tout`/`all`,
+// `applique`/`apply`, `ecarte`/`discard`.
 function verbOf(word: string | undefined): Verb | undefined {
   for (const s of [STRINGS.fr, STRINGS.en]) {
     if (word === s.verbWhole) return 'whole'
+    if (word === s.verbAll) return 'all'
     if (word === s.verbApply) return 'apply'
     if (word === s.verbDiscard) return 'discard'
   }
 
   return undefined
+}
+
+// Writes the portrait and has it checked; the old text goes back when the check
+// refuses. The refusal's text, or undefined when the new portrait stands.
+async function writeChecked($: EngineInterface, p: { portrait: string; check: string }, before: string, text: string): Promise<string | undefined> {
+  // The check reads the file, so the new text is written first and the old one
+  // kept here to put back.
+  // A write that fails can leave the file cut short: it is put back too.
+  const isWritten = await $.fs.write(p.portrait, text).then(() => true, () => false)
+  const code = !isWritten ? 2 : await $.process.run([p.check], { env: { PORTRAIT: p.portrait } }).then(
+    r => r.exitCode,
+    () => 2,
+  )
+  if (code !== 0) {
+    const isRestored = await $.fs.write(p.portrait, before).then(
+      () => true,
+      () => false,
+    )
+    if (!isRestored) return code === 1 ? t.restoreFailedThreshold : t.restoreFailedCheck
+
+    return code === 1 ? t.refusedThreshold : t.refusedCheck
+  }
+
+  return undefined
+}
+
+// Applies one sheet's new portrait. The copy under `traitees/` comes first and
+// only one caller can create it: a second press, or a second session, finds the
+// sheet taken, and a sheet that cannot be filed changes nothing. Whatever
+// refuses afterwards takes the copy back.
+async function settle($: EngineInterface, p: Places, date: string, before: string, text: string, list: string): Promise<{ refused: string } | { isMoved: boolean }> {
+  const name = `proposition-${date}.md`
+  const copy = `${p.propositions}/traitees/${name}`
+  const raw = await $.fs.read(`${p.propositions}/${name}`).then(String, () => undefined)
+  if (raw === undefined) return { refused: t.sheetUnreadable(date) }
+  const claim = await $.fs.write(copy, `${UNDER_WAY}${list}\n${raw}`, { ifVersion: 0 }).catch(() => undefined)
+  if (claim === undefined) return { refused: t.sheetStuck(date) }
+  if (!claim.isSet) return { refused: t.alreadyTreated(date) }
+  const drop = (path: string): Promise<boolean> => $.process.run(['/bin/rm', '--', path]).then(r => r.exitCode === 0, () => false)
+  const isSame = await $.fs.read(p.portrait).then(now => String(now) === before, () => false)
+  const refusal = isSame ? await writeChecked($, p, before, text) : t.portraitMoved
+  if (refusal !== undefined) {
+    // Not restored: the items may still be in the portrait, so the sheet stays taken.
+    if (refusal !== t.restoreFailedThreshold && refusal !== t.restoreFailedCheck) await drop(copy)
+
+    return { refused: refusal }
+  }
+
+  await $.fs.write(copy, `${RETIRED_APPLIED}${list}\n${raw}`).catch(() => undefined)
+
+  return { isMoved: await drop(`${p.propositions}/${name}`) }
+}
+
+type Places = { portrait: string; propositions: string; check: string }
+
+// `/portrait tout`: every pending proposition in one gesture, oldest first. A
+// line the portrait no longer matches is left out and named, so that one stale
+// line does not hold back the others.
+async function actAll($: EngineInterface, options: PluginOptions): Promise<string> {
+  const p = await locate($, options)
+  const proposals = await pending($, p.propositions)
+  if (proposals === undefined) return t.pendingUnknown
+  if (proposals.length === 0) return t.nothingPending
+  if (!(await $.fs.exists(p.portrait))) return t.noPortraitApplied
+  const said: string[] = []
+  for (const { date, lines, blocked } of proposals) {
+    if (blocked !== undefined) {
+      said.push(blocked)
+      continue
+    }
+    const before = String(await $.fs.read(p.portrait))
+    let text = before
+    const kept: number[] = []
+    const left: number[] = []
+    for (const item of lines.map(parseItem).filter((i): i is Item => i !== undefined)) {
+      const result = applyItems(text, [item])
+      if ('text' in result) {
+        text = result.text
+        kept.push(item.n)
+      } else left.push(item.n)
+    }
+    if (kept.length === 0) {
+      said.push(t.nothingFits(date))
+      continue
+    }
+    const list = kept.join(', ')
+    const done = await settle($, p, date, before, text, list)
+    if ('refused' in done) {
+      said.push(`${date} : ${done.refused}`)
+      break
+    }
+    said.push(`${date} : ${done.isMoved ? t.applied(list) : t.appliedStuck(list, t.stuck)}${left.length === 0 ? '' : ` ; ${t.leftOut(left.join(', '))}`}`)
+  }
+
+  return said.join('\n')
 }
 
 // `/portrait applique <date> <n…>` and `/portrait ecarte <date>` (or `apply`,
@@ -340,7 +447,7 @@ async function act($: EngineInterface, options: PluginOptions, verb: 'apply' | '
   const p = await locate($, options)
   const path = `${p.propositions}/proposition-${date}.md`
   if (!(await $.fs.exists(path))) return t.noProposal(date)
-  if (await $.fs.exists(`${p.propositions}/traitees/proposition-${date}.md`)) return t.alreadyTreated(date)
+  if (await $.fs.exists(`${p.propositions}/traitees/proposition-${date}.md`)) return (await isUnderWay($, `${p.propositions}/traitees/proposition-${date}.md`)) ? t.interrupted(date) : t.alreadyTreated(date)
   const proposal = String(await $.fs.read(path))
 
   if (verb === 'discard') return (await retire($, p.propositions, date, proposal, RETIRED_DISCARDED)) ? t.discarded(date) : t.stuck
@@ -356,27 +463,11 @@ async function act($: EngineInterface, options: PluginOptions, verb: 'apply' | '
   const result = applyItems(before, chosen.map(n => items.find(i => i.n === n)!))
   if ('missing' in result) return t.refusedMissing(result.missing)
   if ('ambiguous' in result) return t.refusedAmbiguous(result.ambiguous)
-
-  // The check reads the file, so the new text is written first and the old one
-  // kept here to put back.
-  await $.fs.write(p.portrait, result.text)
-  const code = await $.process.run([p.check], { env: { PORTRAIT: p.portrait } }).then(
-    r => r.exitCode,
-    () => 2,
-  )
-  if (code !== 0) {
-    const isRestored = await $.fs.write(p.portrait, before).then(
-      () => true,
-      () => false,
-    )
-    if (!isRestored) return code === 1 ? t.restoreFailedThreshold : t.restoreFailedCheck
-
-    return code === 1 ? t.refusedThreshold : t.refusedCheck
-  }
-
   const list = chosen.join(', ')
+  const done = await settle($, p, date, before, result.text, list)
+  if ('refused' in done) return done.refused
 
-  return (await retire($, p.propositions, date, proposal, `${RETIRED_APPLIED}${list}`)) ? t.applied(list) : t.appliedStuck(list, t.stuck)
+  return done.isMoved ? t.applied(list) : t.appliedStuck(list, t.stuck)
 }
 
 async function locate($: EngineInterface, options: PluginOptions) {
@@ -389,16 +480,19 @@ async function locate($: EngineInterface, options: PluginOptions) {
 }
 
 // What the last /portrait read from the disk; drawing only reads this.
-type Snapshot = { portrait: string | undefined; memories: Recent; proposals: Proposal[]; verdict: Verdict }
+type Snapshot = { portrait: string | undefined; memories: Recent; proposals: Proposal[]; isUnknown: boolean; verdict: Verdict }
 
 async function load($: EngineInterface, options: PluginOptions): Promise<Snapshot> {
   const p = await locate($, options)
   const portrait = (await $.fs.exists(p.portrait)) ? String(await $.fs.read(p.portrait)) : undefined
 
+  const proposals = await pending($, p.propositions)
+
   return {
     portrait,
     memories: await recent($, p.memoires, await now($)),
-    proposals: await pending($, p.propositions),
+    proposals: proposals ?? [],
+    isUnknown: proposals === undefined,
     verdict: await verdict($, p.portrait, p.check),
   }
 }
@@ -456,13 +550,16 @@ const answer: HookOf<'command.run'> = async ($, e) => {
   const words = e.args.trim().split(/\s+/).filter(w => w !== '')
   const verb = verbOf(words[0])
   // An application changes the disk, so it runs before the snapshot is read.
-  const isAct = verb === 'apply' || verb === 'discard'
-  const said = isAct ? await act($, settings, verb, words) : undefined
+  const isAct = verb === 'all' || verb === 'apply' || verb === 'discard'
+  const said = verb === 'all' ? await actAll($, settings) : isAct ? await act($, settings, verb, words) : undefined
   if (!isAct) isWhole = verb === 'whole'
   snapshot = await load($, settings)
   replay($)
-  const isUp = (await $.ui.panes()).some(pane => pane.id === PANE)
-  // A second run redraws the pane it opened; it never opens another.
+  const pane = (await $.ui.panes()).find(p => p.id === PANE)
+  // A second run redraws the pane it opened. Behind another tab, only closing it
+  // first brings it to the front.
+  const isUp = pane?.isShown === true
+  if (pane !== undefined && !isUp) await $.ui.close({ id: PANE })
   if (isUp) $.ui.invalidate('ui.render')
   else {
     await $.ui.open(paneArgs())
@@ -528,7 +625,7 @@ export const register: Register = (on, options) => {
   if (alias !== undefined) on('command.run', { command: alias }, answer)
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
     const width = e.props.bodyColumns
     // A reload while the pane stays open leaves no snapshot: read once.
     snapshot ??= await load($, options)
@@ -547,7 +644,7 @@ export const register: Register = (on, options) => {
     // The bust stands for the size; a pane too narrow for it keeps the gauge line,
     // and a check that stated no size keeps the coloured verdict line.
     const size = foot.size
-    const items = itemsOf(proposals)
+    const items = itemsOf(proposals.filter(q => q.blocked === undefined))
     const bust =
       size === undefined
         ? undefined
@@ -591,7 +688,20 @@ export const register: Register = (on, options) => {
         ))}
         <Text> </Text>
         <Text weight="semibold">{rule(t.proposalsHeading, width)}</Text>
-        {proposals.length === 0 ? <Text dimColor>{t.noProposals}</Text> : null}
+        {proposals.length === 0 ? <Text dimColor>{cut(snapshot.isUnknown ? t.pendingUnknown : t.noProposals, width)}</Text> : null}
+        {proposals.length > 0 && text !== undefined ? (
+          <Button
+            key="apply-all"
+            plain
+            onPress={async () => {
+              $.ui.toast(await actAll($, options).catch((err: unknown) => String(err)))
+              snapshot = await load($, options)
+              $.ui.invalidate('ui.render')
+            }}
+          >
+            <Text color={HUE.calm} weight="semibold">{cut(`▸ ${t.applyAll(typed)}`, width)}</Text>
+          </Button>
+        ) : null}
         {proposals.flatMap(p => [
           <Text dimColor>{cut(t.proposalHint(p.date, typed), width)}</Text>,
           ...p.lines.flatMap(l => wrap(l, width)).map(piece => <Text>{piece}</Text>),

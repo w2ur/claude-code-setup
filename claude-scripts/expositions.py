@@ -21,6 +21,9 @@ Exit contract (portfolio-wide):
   2  could not run, which is UNKNOWN, never "nothing closes". The previous
      sheet body stays byte for byte under a dated banner on line 1.
   1  unused: closings are news, not a finding.
+Exit 2 also pushes once through the notifier (job name, exit code, cause words;
+never a path or a venue); a failed push is noted on the log line, never a new
+exit code.
 A zero count of the unfiltered window is exit 2: a valid query on an empty
 window answers 200 with [], byte-for-byte what a broken query that still parses
 looks like. A window with no row tagged "Expo" is exit 2 for the same reason,
@@ -41,7 +44,15 @@ path; both come from defaults built on Path.home(), overridable by environment:
   EXPOSITIONS_VENUES    the venue file, one venue per line, # comments
   EXPOSITIONS_TODAY     ISO date, for tests only
   EXPOSITIONS_TIMEOUT   HTTP timeout in seconds, lowered by tests only
+  EXPOSITIONS_NOTIFIER  the notifier executable (default: scripts/notifier.sh
+                        under ~/.claude), replaced by a stub in tests
 Nothing personal is sent: generic User-Agent, no cookie, no key.
+
+A LaunchAgent cannot fault an evicted ("dataless") iCloud file back in: the
+read dies on EDEADLK. Before reading the venue file or the previous sheet, a
+file that carries the dataless flag is downloaded with `brctl download` and
+waited for; one still dataless after the wait is exit 2, never a silent empty
+read. A failure line names the exception class and errno, never a path.
 """
 from __future__ import annotations
 
@@ -49,9 +60,12 @@ import http.client
 import json
 import os
 import re
+import signal
 import stat
+import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -87,9 +101,10 @@ NON_NULL_FIELDS = ("title", "url", "address_name", "date_start", "date_end")
 class SourceUnknown(Exception):
     """The source cannot be trusted; the message is the French reason."""
 
-    def __init__(self, reason: str):
+    def __init__(self, reason: str, tag: str = ""):
         super().__init__(reason)
         self.reason = reason
+        self.tag = tag  # exception class and errno only, safe for a public log
 
 
 class VenueFileError(Exception):
@@ -332,6 +347,7 @@ def mark_failed(previous: str | None, run_at: datetime, reason_fr: str) -> str:
 DEFAULT_API_BASE = "https://opendata.paris.fr/api/explore/v2.1/catalog/datasets/que-faire-a-paris-"
 DEFAULT_MAISON = Path("Library/Mobile Documents/com~apple~CloudDocs/Maison")
 DEFAULT_TIMEOUT = 30.0
+DEFAULT_NOTIFIER = Path(".claude/scripts/notifier.sh")
 USER_AGENT = "opendata-probe/1.0"
 
 
@@ -396,10 +412,60 @@ def _one_line(text: str) -> str:
     return " ".join(str(text).split())
 
 
+# Seams for the tests: the stat call, the iCloud download request and the sleep
+# are looked up at call time, so a test replaces them without touching the disk.
+STAT = os.stat
+
+
+def BRCTL(path: Path) -> None:  # noqa: N802 - a replaceable seam, named like a constant
+    """Asks iCloud to download `path`. Never raises: the caller checks the flag."""
+    try:
+        subprocess.run(["/usr/bin/brctl", "download", str(path)],
+                       capture_output=True, timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+SLEEP = time.sleep
+
+SF_DATALESS = 0x40000000  # BSD st_flags bit: content evicted, only a placeholder is local
+MATERIALISE_POLLS = 60
+MATERIALISE_POLL_SECONDS = 1.0
+NOT_DOWNLOADED = "fichier iCloud non téléchargé"
+
+
+def _dataless(path: Path) -> bool:
+    return bool(getattr(STAT(path), "st_flags", 0) & SF_DATALESS)
+
+
+def _ensure_local(path: Path) -> None:
+    """Returns once `path` holds its content. A dataless file is requested from
+    iCloud and polled for a bounded time; still dataless is SourceUnknown.
+    A stat error is the caller's OSError to classify."""
+    if not _dataless(path):
+        return
+    BRCTL(path)
+    for _ in range(MATERIALISE_POLLS):
+        if not _dataless(path):
+            return
+        SLEEP(MATERIALISE_POLL_SECONDS)
+    if _dataless(path):
+        raise SourceUnknown(NOT_DOWNLOADED)
+
+
+def _os_tag(e: OSError) -> str:
+    return f"{type(e).__name__} errno {e.errno}" if e.errno is not None else type(e).__name__
+
+
 def _read_venues(path: Path) -> list[str]:
     try:
+        _ensure_local(path)
         return parse_venues(path.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeDecodeError, VenueFileError):
+    except SourceUnknown:
+        raise
+    except OSError as e:
+        raise SourceUnknown("liste des lieux illisible", _os_tag(e)) from None
+    except (UnicodeDecodeError, VenueFileError):
         raise SourceUnknown("liste des lieux illisible") from None
 
 
@@ -422,15 +488,59 @@ def _record_failure(sheet: Path, run_at: datetime, reason: str) -> str:
     sheet could not be touched; never raises."""
     try:
         try:
+            _ensure_local(sheet)
             previous = sheet.read_bytes().decode("utf-8")
         except FileNotFoundError:
             previous = None
-        except (OSError, UnicodeDecodeError):
+        except SourceUnknown as e:
+            return f"; feuille précédente illisible, rien écrit ({e.reason})"
+        except OSError as e:
+            return f"; feuille précédente illisible, rien écrit ({_os_tag(e)})"
+        except UnicodeDecodeError:
             return "; feuille précédente illisible, rien écrit"
         write_atomic(sheet, mark_failed(previous, run_at, reason))
     except Exception as e:  # noqa: BLE001 - the failure line must still be logged
         return f"; feuille non modifiée ({type(e).__name__})"
     return ""
+
+
+# notifier.sh's own worst case is about 10 minutes: ~20 spooled messages x 20 s,
+# 4 attempts x 20 s, 85 s of retry sleeps. Its first step reads secrets.json on
+# the Google Drive mount with no time limit, so a hung File Provider would block
+# it (and this job, which launchd then counts as running) forever. The cap sits
+# above that worst case, so it never cuts a notifier that is merely retrying.
+NOTIFY_TIMEOUT = 900
+
+
+def notify_failure(env: Mapping[str, str], reason: str, tag: str,
+                   timeout: float = NOTIFY_TIMEOUT) -> str:
+    """Pushes "expositions: exit 2" with the cause words. Returns a log note
+    ("" when sent); never raises. Callers pass only reason and tag, which carry
+    no path and no venue."""
+    try:
+        notifier = Path(env.get("EXPOSITIONS_NOTIFIER") or Path.home() / DEFAULT_NOTIFIER).expanduser()
+        body = f"expositions exit 2: {reason}" + (f" ({tag})" if tag else "")
+        fd, tmp = tempfile.mkstemp(prefix=".expositions-push-", suffix=".txt")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(body + "\n")
+            proc = subprocess.Popen([str(notifier), "expositions: exit 2", tmp],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                    start_new_session=True)
+            try:
+                code = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+                proc.wait()
+                return "; notification impossible (délai)"
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"; notification impossible ({type(e).__name__})"
+    return "" if code == 0 else f"; notification échouée (code {code})"
 
 
 def main(argv: list[str] | None = None, env: Mapping[str, str] = os.environ) -> int:
@@ -444,14 +554,17 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] = os.environ) -> 
             env.get("EXPOSITIONS_VENUES") or home / DEFAULT_MAISON / "sorties-lieux.txt").expanduser()
         summary = _run(env, sheet, venues_path, run_at)
     except SourceUnknown as e:
-        reason, detail = e.reason, e.reason
+        reason, tag = e.reason, e.tag
+        detail = reason + (f" ({tag})" if tag else "")
     except Exception as e:  # noqa: BLE001 - an unhandled exception would exit 1, which is unused
-        reason, detail = "erreur inattendue", f"erreur inattendue ({type(e).__name__}: {_one_line(e)})"
+        reason, tag = "erreur inattendue", type(e).__name__
+        detail = f"erreur inattendue ({tag}: {_one_line(e)})"
     else:
         print(f"{stamp} expositions ok: {summary} exit 0")
         return 0
     note = _record_failure(sheet, run_at, reason) if sheet is not None else "; feuille non modifiée (chemin illisible)"
-    print(f"{stamp} expositions FAILED: {detail}{note} exit 2", file=sys.stderr)
+    pushed = notify_failure(env, reason, tag)
+    print(f"{stamp} expositions FAILED: {detail}{note}{pushed} exit 2", file=sys.stderr)
     return 2
 
 

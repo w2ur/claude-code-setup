@@ -1,0 +1,1 @@
+{ "name": "desk", "version": "0.1.0", "description": "/desk opens one tab on every session: who waits for you, what runs, the shared limits, and the portrait's pending propositions", "types": "./types/index.d.ts" }

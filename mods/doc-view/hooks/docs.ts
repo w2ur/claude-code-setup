@@ -25,6 +25,10 @@ export const remind = (docs: Docs, path: string): Docs =>
 export const select = (docs: Docs, path: string): Docs =>
   docs.files.includes(path) ? { ...docs, selected: path, seenMtime: undefined } : docs
 
+// A file of another session, opened from the list or by search: shown without
+// joining the files this session wrote.
+export const view = (docs: Docs, path: string): Docs => ({ ...docs, selected: path, seenMtime: undefined, revision: docs.revision + 1 })
+
 export const baseName = (path: string): string => path.split('/').pop() ?? path
 
 // The list label: the base name, or parent/base when another file shares it.

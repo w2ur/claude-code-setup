@@ -216,6 +216,6 @@ Report any staleness found for workflow guide and strategic docs. Do NOT fix tho
 ### Staleness
 - Workflow guide: [OK (--check exit 0) / drift or owed prose (exit 1, its lines) / unknown (exit 2)]
 - Charte de cohérence: [OK / possible drift — what you read and why it looks stale (never a count comparison)]
-- claude-code-setup repo: [OK / stale — synced and committed locally (push manually)]
+- claude-code-setup repo: [OK / stale — synced and committed locally (push on your go)]
 - Action needed: [list or "all up to date"]
 ```

@@ -111,17 +111,9 @@ scan_project() {
 
   local has_readme="false"
   local has_claude_md="false"
-  local has_readme_frontmatter="false"
   local has_license="false"
   [ -f "$dir/README.md" ] && has_readme="true"
   [ -f "$dir/CLAUDE.md" ] && has_claude_md="true"
-  # README frontmatter (decision M12, Layer 2 of the portfolio manifest system):
-  # a leading `---` line followed by a `name:` key before the closing `---`.
-  if [ "$has_readme" = "true" ] && [ "$(head -1 "$dir/README.md" 2>/dev/null)" = "---" ]; then
-    if awk 'NR==1{next} /^---$/{exit} /^name:/{found=1} END{exit !found}' "$dir/README.md" 2>/dev/null; then
-      has_readme_frontmatter="true"
-    fi
-  fi
   [ -f "$dir/LICENSE" ] && has_license="true"
 
   local stack=()
@@ -163,7 +155,6 @@ scan_project() {
     --argjson untracked_count "$untracked_count" \
     --argjson has_readme "$has_readme" \
     --argjson has_claude_md "$has_claude_md" \
-    --argjson has_readme_frontmatter "$has_readme_frontmatter" \
     --argjson has_license "$has_license" \
     --argjson stack "$stack_json" \
     '{
@@ -180,7 +171,6 @@ scan_project() {
       untracked_count: $untracked_count,
       has_readme: $has_readme,
       has_claude_md: $has_claude_md,
-      has_readme_frontmatter: $has_readme_frontmatter,
       has_license: $has_license,
       stack: $stack
     }'
@@ -191,7 +181,7 @@ print_readable() {
   local json="$1"
   local name path is_git remote_url github_repo_name owned_by_user branch
   local last_commit_date last_commit_message dirty untracked_count
-  local has_readme has_claude_md has_readme_frontmatter has_license stack
+  local has_readme has_claude_md has_license stack
 
   name="$(jq -r '.name' <<<"$json")"
   path="$(jq -r '.path' <<<"$json")"
@@ -206,7 +196,6 @@ print_readable() {
   untracked_count="$(jq -r '.untracked_count' <<<"$json")"
   has_readme="$(jq -r '.has_readme' <<<"$json")"
   has_claude_md="$(jq -r '.has_claude_md' <<<"$json")"
-  has_readme_frontmatter="$(jq -r '.has_readme_frontmatter' <<<"$json")"
   has_license="$(jq -r '.has_license' <<<"$json")"
   stack="$(jq -r '.stack | join(", ")' <<<"$json")"
   [ -z "$stack" ] && stack="none"
@@ -220,7 +209,7 @@ print_readable() {
   else
     echo "  git: no"
   fi
-  echo "  docs: README=$has_readme CLAUDE.md=$has_claude_md README-frontmatter=$has_readme_frontmatter LICENSE=$has_license"
+  echo "  docs: README=$has_readme CLAUDE.md=$has_claude_md LICENSE=$has_license"
   echo "  stack: $stack"
   echo ""
 }
