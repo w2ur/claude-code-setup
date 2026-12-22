@@ -95,7 +95,13 @@ def read_frontmatter(path: Path) -> dict:
     m = re.match(r"^---\n(.*?)\n---", text, re.DOTALL)
     if not m:
         return {}
-    return yaml.safe_load(m.group(1)) or {}
+    try:
+        data = yaml.safe_load(m.group(1)) or {}
+    except yaml.YAMLError as exc:
+        raise yaml.YAMLError(f"{path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise yaml.YAMLError(f"{path}: frontmatter is not a mapping")
+    return data
 
 
 def js_str(value: str) -> str:
@@ -416,13 +422,21 @@ def _hook_event_map(source: Path) -> dict[str, list[tuple[str, str]]]:
     """
     mapping: dict[str, list[tuple[str, str]]] = {}
     hooks = read_hooks_config(source)
-    if hooks is None:
+    if not isinstance(hooks, dict):
         return mapping
+    # A malformed entry is skipped, as in sync.own_hooks_only(): raising here
+    # would abort a sync with files already written.
     for event_type, groups in hooks.items():
+        if not isinstance(groups, list):
+            continue
         for group in groups:
+            if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+                continue
             matcher = group.get("matcher", "")
-            for hook in group.get("hooks", []):
-                cmd = hook.get("command", "")
+            for hook in group["hooks"]:
+                cmd = hook.get("command") if isinstance(hook, dict) else None
+                if not isinstance(cmd, str):
+                    continue
                 m = re.search(r"hooks/([^/]+)/hook\.sh", cmd)
                 if m:
                     mapping.setdefault(m.group(1), []).append((event_type, matcher))

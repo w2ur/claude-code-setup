@@ -850,11 +850,21 @@ def run_sync(
     # this guard exists to prevent. Both are optional inputs — generate_guide()
     # and generate_hooks_settings() already tolerate a missing source — so a
     # non-existent file is not an error here either.
-    from generate_workflow_guide import LIVE_GUIDE
+    from generate_workflow_guide import LIVE_GUIDE, GuideError, render_arrays
 
     for extra in (LIVE_GUIDE, source / "settings.json"):
         if extra.exists():
             redact(extra.read_text(encoding="utf-8"), origin=str(extra))
+
+    # Same reason for a source the guide cannot parse: render it once, in
+    # memory, while nothing has been written.
+    if LIVE_GUIDE.exists():
+        try:
+            render_arrays(source, LIVE_GUIDE.read_text(encoding="utf-8"))
+        except GuideError:
+            pass  # generate_guide() skips the guide and leaves it as it is
+        except (yaml.YAMLError, OSError, UnicodeDecodeError) as exc:
+            raise ConfigError(f"cannot render the workflow guide: {exc}") from exc
 
     if not dry_run and not allow_dirty:
         check_no_hand_edits(pairs, replacements, patterns)

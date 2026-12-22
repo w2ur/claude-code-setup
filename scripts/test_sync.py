@@ -22,6 +22,7 @@ import pytest
 import generate_workflow_guide as guide
 import sync
 from sync import anonymize, audit_files, discover_files, generate_hooks_settings, read_hooks_config, redact
+from test_generate_workflow_guide import _live_guide, _live_source
 
 VALID_HOOKS = {
     "PreToolUse": [
@@ -744,3 +745,61 @@ def test_sync_carries_the_executable_bit(tmp_path, monkeypatch, caplog):
     script.chmod(0o644)
     _sync(source, repo)
     assert not _is_executable(published)
+
+
+# ── Nothing the guide reads may abort a half-applied sync ───────
+
+
+def _guided_repo(tmp_path, monkeypatch):
+    """_repo, with a live source and live guide complete enough to render."""
+    _unused, repo = _repo(tmp_path, monkeypatch)
+    source = _live_source(tmp_path)
+    monkeypatch.setattr(guide, "LIVE_GUIDE", _live_guide(tmp_path))
+    return source, repo
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"Stop": ["not-a-dict"]},
+        {"Stop": [{"hooks": [{"type": "command", "command": None}]}]},
+        {"Stop": None},
+        {"Stop": [{"hooks": None}]},
+        {"Stop": [{"hooks": ["not-a-dict"]}]},
+    ],
+    ids=["string-group", "null-command", "null-event", "null-hook-list", "string-hook"],
+)
+def test_run_sync_survives_a_malformed_hook_entry(tmp_path, monkeypatch, broken):
+    # Regression: own_hooks_only() skipped these, but generate_guide() runs
+    # first and indexed the raw hooks, so the sync still aborted midway.
+    source, repo = _guided_repo(tmp_path, monkeypatch)
+    settings = json.loads((source / "settings.json").read_text(encoding="utf-8"))
+    settings["hooks"].update(broken)
+    (source / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+
+    _sync(source, repo)
+
+    assert "PreToolUse" in (repo / "docs" / "workflow-guide.html").read_text(encoding="utf-8")
+    assert (repo / "hooks" / "settings.hooks.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("rel", "body"),
+    [
+        ("commands/audit.md", b"---\ndescription: Use when: this breaks\n---\n"),
+        ("commands/audit.md", b"---\njust a sentence\n---\n"),
+        ("agents/troubleshooter.md", b"---\nname: caf\xe9\n---\n"),
+    ],
+    ids=["invalid-yaml", "not-a-mapping", "not-utf-8"],
+)
+def test_run_sync_writes_nothing_when_the_guide_cannot_read_a_source(tmp_path, monkeypatch, rel, body):
+    # Regression: the error surfaced only in generate_guide(), after the copy
+    # loop, as a traceback with exit 1 (the code for "the audit found a leak").
+    source, repo = _guided_repo(tmp_path, monkeypatch)
+    (source / "commands" / "clean.md").write_text("fine\n", encoding="utf-8")
+    (source / rel).write_bytes(body)
+
+    with pytest.raises(sync.ConfigError):
+        _sync(source, repo)
+
+    assert not (repo / "commands" / "clean.md").exists()
