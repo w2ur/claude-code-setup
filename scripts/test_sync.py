@@ -825,12 +825,13 @@ def test_run_sync_writes_nothing_when_the_guide_cannot_read_a_source(tmp_path, m
 
 @pytest.mark.parametrize(
     "body",
-    [b"---\nname: caf\xe9\n---\n", b"---\nname: 2026-99-99\n---\n"],
-    ids=["not-utf-8", "impossible-date"],
+    [b"---\nname: caf\xe9\n---\n", b"---\nname: 2026-99-99\n---\n", b"---\njust a sentence\n---\n"],
+    ids=["not-utf-8", "impossible-date", "not-a-mapping"],
 )
 def test_run_sync_names_the_source_only_the_guide_reads(tmp_path, monkeypatch, body):
     # Regression: agents/ is outside this file_map, so only the guide reads it,
     # and the decode error reached the message without saying which file.
+    # Frontmatter that is not a mapping did the same, as an AttributeError.
     source, repo = _guided_repo(tmp_path, monkeypatch)
     (source / "agents" / "troubleshooter.md").write_bytes(body)
 
