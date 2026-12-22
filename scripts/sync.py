@@ -237,6 +237,23 @@ class RedactionError(RuntimeError):
     """
 
 
+def _cut_inline_pairs(line: str) -> tuple[str, int]:
+    """Remove the same-line pairs, tidying only the seam each removal leaves.
+
+    A marked clause usually sits mid-sentence, so removing it leaves a doubled
+    space or a space before punctuation. Indentation and spacing elsewhere on
+    the line are the source's own and stay as they are.
+    """
+    kept, *rest = _INLINE_PAIR.split(line)
+    for after in rest:
+        if kept.endswith((" ", "\t")):
+            after = after.lstrip(" ")
+        if kept.strip() and after.startswith((",", ".", ";", ":", ")")):
+            kept = kept.rstrip(" ")
+        kept += after
+    return kept, len(rest)
+
+
 def redact(content: str, origin: str = "<content>") -> tuple[str, int]:
     """Strip every SYNC-PRIVATE region from content.
 
@@ -255,18 +272,13 @@ def redact(content: str, origin: str = "<content>") -> tuple[str, int]:
     for lineno, raw_line in enumerate(content.splitlines(keepends=True), 1):
         # Inline pairs go first, so a line carrying a complete pair never
         # reaches the block logic below and cannot open a phantom region.
-        line, inline_hits = _INLINE_PAIR.subn("", raw_line)
+        line, inline_hits = _cut_inline_pairs(raw_line)
         if inline_hits and not depth:
             regions += inline_hits
             if not line.strip():
                 # The markers wrapped the entire line: treat it as a one-line
                 # block region rather than leaving a blank behind.
                 continue
-            # A marked clause usually sits mid-sentence, so removing it leaves
-            # a doubled space or a space before punctuation. Tidy only what the
-            # removal itself created.
-            line = re.sub(r"  +", " ", line)
-            line = re.sub(r" +([,.;:)])", r"\1", line)
             kept.append(line)
             continue
 

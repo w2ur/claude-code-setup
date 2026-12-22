@@ -884,3 +884,22 @@ def test_a_source_that_is_not_utf8_could_not_run(tmp_path, monkeypatch, dry_run)
     with pytest.raises(sync.ConfigError, match="latin.md"):
         _sync(source, repo, dry_run=dry_run)
     assert not (repo / "commands" / "clean.md").exists()
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("  - nested <b>x<e> item\n", "  - nested item\n"),
+        ("\tkey: value <b>x<e>, more\n", "\tkey: value, more\n"),
+        ("    total = 1  <b>x<e>\n", "    total = 1  \n"),
+        ("a  b <b>x<e> item\n", "a  b item\n"),
+        ("see <b>x<e> <b>y<e>.\n", "see.\n"),
+        ("    <b>x<e> return 1\n", "    return 1\n"),
+    ],
+    ids=["nested-bullet", "tab-indent", "code-line-end", "spaces-elsewhere", "two-pairs", "pair-first"],
+)
+def test_redact_tidies_only_where_it_removed_something(line, expected):
+    # Regression: an inline removal collapsed every run of spaces on the line,
+    # indentation included, so a nested bullet became a top-level one.
+    source = line.replace("<b>", sync.REDACT_BEGIN).replace("<e>", sync.REDACT_END)
+    assert redact(source)[0] == expected
