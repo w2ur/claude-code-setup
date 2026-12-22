@@ -895,8 +895,11 @@ def run_sync(
             render_arrays(source, LIVE_GUIDE.read_text(encoding="utf-8"))
         except GuideError:
             pass  # generate_guide() skips the guide and leaves it as it is
-        except (yaml.YAMLError, OSError, UnicodeDecodeError) as exc:
-            raise ConfigError(f"cannot render the workflow guide: {exc}") from exc
+        except Exception as exc:
+            # Deliberately every type: a wrong-typed value (`skills: 5`) raises
+            # whatever the builder happens to hit, and all of it means "could
+            # not run", never the exit 1 of an audit hit.
+            raise ConfigError(f"cannot render the workflow guide: {type(exc).__name__}: {exc}") from exc
 
     if not dry_run and not allow_dirty:
         check_no_hand_edits(pairs, replacements, patterns)

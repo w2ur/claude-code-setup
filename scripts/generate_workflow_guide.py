@@ -91,13 +91,17 @@ SESSION_MODEL = "session"
 
 def read_frontmatter(path: Path) -> dict:
     """Return the YAML frontmatter of a markdown file as a dict."""
-    text = path.read_text(encoding="utf-8")
-    m = re.match(r"^---\n(.*?)\n---", text, re.DOTALL)
-    if not m:
-        return {}
     try:
+        text = path.read_text(encoding="utf-8")
+        m = re.match(r"^---\n(.*?)\n---", text, re.DOTALL)
+        if not m:
+            return {}
         data = yaml.safe_load(m.group(1)) or {}
-    except yaml.YAMLError as exc:
+    except OSError:
+        raise  # already names the file
+    except Exception as exc:
+        # safe_load raises more than YAMLError: ValueError on an impossible
+        # date, KeyError or AttributeError on a bad tag.
         raise yaml.YAMLError(f"{path}: {exc}") from exc
     if not isinstance(data, dict):
         raise yaml.YAMLError(f"{path}: frontmatter is not a mapping")

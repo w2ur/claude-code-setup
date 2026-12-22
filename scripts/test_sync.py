@@ -790,8 +790,25 @@ def test_run_sync_survives_a_malformed_hook_entry(tmp_path, monkeypatch, broken)
         ("commands/audit.md", b"---\ndescription: Use when: this breaks\n---\n"),
         ("commands/audit.md", b"---\njust a sentence\n---\n"),
         ("agents/troubleshooter.md", b"---\nname: caf\xe9\n---\n"),
+        ("agents/troubleshooter.md", b"---\nname: 2026-99-99\n---\n"),
+        ("agents/troubleshooter.md", b"---\nskills: 5\n---\n"),
+        ("agents/troubleshooter.md", b"---\nskills: [{a: 1}]\n---\n"),
+        ("agents/troubleshooter.md", b"---\nmemory: !!bool perhaps\n---\n"),
+        (
+            "settings.json",
+            b'{"env": ["x"], "hooks": {"Stop": [{"hooks": [{"command": "~/.claude/hooks/secret-scan/hook.sh"}]}]}}',
+        ),
     ],
-    ids=["invalid-yaml", "not-a-mapping", "not-utf-8"],
+    ids=[
+        "invalid-yaml",
+        "not-a-mapping",
+        "not-utf-8",
+        "impossible-date",
+        "skills-not-a-list",
+        "skill-not-a-string",
+        "bad-bool-tag",
+        "env-not-a-mapping",
+    ],
 )
 def test_run_sync_writes_nothing_when_the_guide_cannot_read_a_source(tmp_path, monkeypatch, rel, body):
     # Regression: the error surfaced only in generate_guide(), after the copy
@@ -804,6 +821,21 @@ def test_run_sync_writes_nothing_when_the_guide_cannot_read_a_source(tmp_path, m
         _sync(source, repo)
 
     assert not (repo / "commands" / "clean.md").exists()
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"---\nname: caf\xe9\n---\n", b"---\nname: 2026-99-99\n---\n"],
+    ids=["not-utf-8", "impossible-date"],
+)
+def test_run_sync_names_the_source_only_the_guide_reads(tmp_path, monkeypatch, body):
+    # Regression: agents/ is outside this file_map, so only the guide reads it,
+    # and the decode error reached the message without saying which file.
+    source, repo = _guided_repo(tmp_path, monkeypatch)
+    (source / "agents" / "troubleshooter.md").write_bytes(body)
+
+    with pytest.raises(sync.ConfigError, match=r"troubleshooter\.md"):
+        _sync(source, repo)
 
 
 # ── The listing the audit trusts ────────────────────────────────
