@@ -78,7 +78,8 @@ def load_config(config_path: Path) -> dict:
     # A key that is present but null (a mis-indented block) or a regex that
     # does not compile would otherwise crash later with a traceback, and an
     # uncaught exception exits 1: the code that means "the audit found a leak".
-    shapes = {"replacements": dict, "file_map": dict, "patterns": dict, "skip": list, "audit_patterns": list}
+    shapes = {"replacements": dict, "file_map": dict, "patterns": dict, "skip": list, "audit_patterns": list,
+              "extra_files": dict}
     for key, kind in shapes.items():
         value = config.get(key)
         required = key in ("replacements", "file_map")
@@ -93,6 +94,14 @@ def load_config(config_path: Path) -> dict:
             sys.exit(2)
 
     return config
+
+
+def read_source(path: Path) -> str:
+    """Text of a live source file; one that cannot be read is exit 2, not 1."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"cannot read {path}: {exc}") from exc
 
 
 # ── File discovery ──────────────────────────────────────────────
@@ -825,7 +834,7 @@ def run_sync(
     """
     replacements = build_replacements(config["replacements"])
     patterns = config.get("patterns")
-    skip_patterns = config.get("skip", [])
+    skip_patterns = config.get("skip") or []
     file_map = config["file_map"]
     audit_patterns = config.get("audit_patterns")
     if not audit_patterns:
@@ -836,7 +845,7 @@ def run_sync(
     pairs = discover_files(source, file_map, skip_patterns)
 
     # Extra files from outside the source directory
-    extra_files = config.get("extra_files", {})
+    extra_files = config.get("extra_files") or {}
     for src_path_str, dest_path_str in extra_files.items():
         src_path = Path(src_path_str).expanduser()
         if src_path.exists():
@@ -854,7 +863,7 @@ def run_sync(
     # no sync at all. redact() is a cheap no-op on the files with no markers,
     # which is nearly all of them.
     for src, _dest in pairs:
-        redact(src.read_text(encoding="utf-8"), origin=str(src))
+        redact(read_source(src), origin=str(src))
 
     # The two derived outputs are not in `pairs` and are written after the copy
     # loop, so they need the same preflight or they reintroduce the half-sync
@@ -865,7 +874,7 @@ def run_sync(
 
     for extra in (LIVE_GUIDE, source / "settings.json"):
         if extra.exists():
-            redact(extra.read_text(encoding="utf-8"), origin=str(extra))
+            redact(read_source(extra), origin=str(extra))
 
     # Same reason for a source the guide cannot parse: render it once, in
     # memory, while nothing has been written.

@@ -848,3 +848,39 @@ def test_a_decomposed_file_name_is_audited_and_not_pruned(tmp_path, monkeypatch)
 
     published.write_text("planted-term\n", encoding="utf-8")
     assert len(audit_files(repo, ["planted-term"])) == 1
+
+
+# ── Null keys and unreadable sources are "could not run" ────────
+
+
+@pytest.mark.parametrize("key", ["skip", "extra_files", "patterns"])
+def test_run_sync_accepts_an_optional_key_left_null(tmp_path, monkeypatch, key):
+    # Regression: `config.get(key, default)` returns None for a present but
+    # null key, so `skip:` or `extra_files:` alone died with a traceback.
+    source, repo = _repo(tmp_path, monkeypatch)
+    (source / "commands" / "a.md").write_text("fine\n", encoding="utf-8")
+    config = {"replacements": {}, "file_map": {"commands/*.md": "commands/"}, "audit_patterns": ["zz-unused"]}
+    config[key] = None
+    sync.run_sync(source, config)
+    assert (repo / "commands" / "a.md").exists()
+
+
+@pytest.mark.parametrize("value", ["'a-string'", "['a', 'b']"])
+def test_load_config_with_extra_files_that_is_not_a_mapping_exits_2(tmp_path, value):
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(f"replacements: {{}}\nfile_map: {{}}\nextra_files: {value}\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        sync.load_config(cfg)
+    assert exc.value.code == 2
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_source_that_is_not_utf8_could_not_run(tmp_path, monkeypatch, dry_run):
+    # Regression: an uncaught UnicodeDecodeError exits 1, which /sync-setup
+    # reads as "the audit found a leak".
+    source, repo = _repo(tmp_path, monkeypatch)
+    (source / "commands" / "clean.md").write_text("fine\n", encoding="utf-8")
+    (source / "commands" / "latin.md").write_bytes(b"caf\xe9\n")
+    with pytest.raises(sync.ConfigError, match="latin.md"):
+        _sync(source, repo, dry_run=dry_run)
+    assert not (repo / "commands" / "clean.md").exists()

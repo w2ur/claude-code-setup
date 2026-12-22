@@ -177,9 +177,9 @@ show them in full.
    `--dry-run` audits the same would-be output and exits 1 on a hit too, so a
    preview tells you whether the real run would go through. **Exit 2 means the
    run could not happen**, which is not the same as clean: an unreadable or
-   incomplete config (a key left null, a regex that does not compile), an empty
-   or missing `audit_patterns` (no gate to run), or
-   no file matching `file_map`.
+   incomplete config (a required key left null, a regex that does not compile), an
+   empty or missing `audit_patterns` (no gate to run), a source file that cannot
+   be read or parsed, or no file matching `file_map`.
    `--allow-audit-warnings` logs the hits and carries on — only for a hit you
    have read and judged a false positive
 9. Prints a summary and `git diff --stat` — you review and commit manually
