@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import stat
 import subprocess
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -803,3 +804,47 @@ def test_run_sync_writes_nothing_when_the_guide_cannot_read_a_source(tmp_path, m
         _sync(source, repo)
 
     assert not (repo / "commands" / "clean.md").exists()
+
+
+# ── The listing the audit trusts ────────────────────────────────
+
+
+def test_audit_scans_a_file_with_a_non_ascii_name(tmp_path, monkeypatch):
+    # Regression: git ls-files quotes such a path by default, the quoted form
+    # never matched the real one, and the file was read as gitignored.
+    _source, repo = _repo(tmp_path, monkeypatch)
+    (repo / "docs").mkdir()
+    (repo / "docs" / "déjà.md").write_text("planted-term\n", encoding="utf-8")
+    hits = audit_files(repo, ["planted-term"])
+    assert len(hits) == 1
+    assert "docs/déjà.md" in hits[0]
+
+
+def test_the_would_be_audit_skips_a_gitignored_non_ascii_destination(tmp_path, monkeypatch):
+    _source, repo = _repo(tmp_path, monkeypatch)
+    (repo / ".gitignore").write_text("commands/privé.md\n", encoding="utf-8")
+    hits = sync.audit_outputs([(repo / "commands" / "privé.md", "planted-term")], ["planted-term"])
+    assert hits == []
+
+
+def test_an_orphan_with_a_non_ascii_name_is_pruned(tmp_path, monkeypatch):
+    source, repo = _repo(tmp_path, monkeypatch)
+    (source / "commands" / "a.md").write_text("fine\n", encoding="utf-8")
+    orphan = repo / "commands" / "été.md"
+    orphan.write_text("retired\n", encoding="utf-8")
+    _sync(source, repo)
+    assert not orphan.exists()
+
+
+def test_a_decomposed_file_name_is_audited_and_not_pruned(tmp_path, monkeypatch):
+    # On macOS git lists an NFD name in its NFC form. Compared byte for byte,
+    # a published file would be skipped by the audit and deleted as an orphan.
+    source, repo = _repo(tmp_path, monkeypatch)
+    name = unicodedata.normalize("NFD", "déjà.md")
+    (source / "commands" / name).write_text("fine\n", encoding="utf-8")
+    _sync(source, repo)
+    published = repo / "commands" / name
+    assert published.exists()
+
+    published.write_text("planted-term\n", encoding="utf-8")
+    assert len(audit_files(repo, ["planted-term"])) == 1

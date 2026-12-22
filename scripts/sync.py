@@ -29,6 +29,7 @@ import re
 import stat
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 import yaml
@@ -481,24 +482,40 @@ AUDIT_ALLOWLIST = frozenset({"README.md", "LICENSE"})
 AUDIT_FIXTURE_ALLOWLIST = frozenset({"scripts/test_sync.py"})
 
 
+def _nfc(path: str) -> str:
+    """One spelling per file: on macOS git may list an NFD name as NFC."""
+    return unicodedata.normalize("NFC", path)
+
+
+def _git_listing(*pathspec: str) -> list[str] | None:
+    """Tracked plus untracked-not-ignored paths, NFC, or None if git can't say.
+
+    -z is load-bearing: without it git escapes and quotes a non-ASCII path,
+    which then matches nothing on disk.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *pathspec],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+        )
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+    return [_nfc(p) for p in result.stdout.split("\0") if p]
+
+
 def git_visible_files() -> set[str] | None:
     """Repo-relative paths git does NOT ignore (tracked + untracked-not-ignored).
 
     Returns None when the question can't be answered (not a git repo, no git
     binary), in which case callers audit everything rather than skip silently.
     """
-    try:
-        result = subprocess.run(
-            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-        )
-    except OSError:
-        return None
-    if result.returncode != 0:
-        return None
-    return {ln for ln in result.stdout.splitlines() if ln.strip()}
+    listing = _git_listing()
+    return None if listing is None else set(listing)
 
 
 # JSON belongs here: hooks/settings.hooks.json is a synced output too, and
@@ -556,7 +573,7 @@ def audit_files(target_dir: Path, audit_patterns: list[str]) -> list[str]:
             continue
         # Gitignored files (e.g. .claude/agent-memory/) can never be pushed,
         # so a match there is not a leak — only noise that reddens the gate.
-        if visible is not None and str(rel) not in visible:
+        if visible is not None and _nfc(str(rel)) not in visible:
             continue
 
         try:
@@ -580,18 +597,19 @@ def git_ignored(rels: list[str]) -> set[str] | None:
         return set()
     try:
         result = subprocess.run(
-            ["git", "check-ignore", "--stdin"],
+            ["git", "check-ignore", "-z", "--stdin"],
             cwd=REPO_ROOT,
-            input="\n".join(rels) + "\n",
+            input="".join(f"{rel}\0" for rel in rels),
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
         )
     except OSError:
         return None
     # 0: some ignored, 1: none ignored, anything else: could not answer.
     if result.returncode not in (0, 1):
         return None
-    return {ln for ln in result.stdout.splitlines() if ln.strip()}
+    return {p for p in result.stdout.split("\0") if p}
 
 
 def audit_outputs(outputs: list[tuple[Path, str]], audit_patterns: list[str]) -> list[str]:
@@ -742,7 +760,7 @@ def prune_orphans(produced_dests: set[Path], file_map: dict, dry_run: bool) -> i
     files are excluded via `git ls-files --exclude-standard`.
     """
     roots = synced_roots(file_map)
-    produced_rel = {str(p.relative_to(REPO_ROOT)) for p in produced_dests}
+    produced_rel = {_nfc(str(p.relative_to(REPO_ROOT))) for p in produced_dests}
     removed = 0
     orphans: list[str] = []
 
@@ -751,14 +769,7 @@ def prune_orphans(produced_dests: set[Path], file_map: dict, dry_run: bool) -> i
         if not root_dir.exists():
             continue
         # Candidate set = tracked + untracked-but-not-ignored files under root.
-        result = subprocess.run(
-            ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", root],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-        )
-        candidates = [ln for ln in result.stdout.splitlines() if ln.strip()]
-        for rel in candidates:
+        for rel in _git_listing(root) or []:
             # Skip phantoms: files already unlinked this session but still in the
             # git index because the deletion has not been committed yet.
             if rel not in produced_rel and (REPO_ROOT / rel).exists():
