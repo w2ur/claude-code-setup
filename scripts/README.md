@@ -179,7 +179,11 @@ show them in full.
    run could not happen**, which is not the same as clean: an unreadable or
    incomplete config (a required key left null, a regex that does not compile), an
    empty or missing `audit_patterns` (no gate to run), a source file that cannot
-   be read or parsed, or no file matching `file_map`.
+   be read as UTF-8, command, agent or skill frontmatter the workflow guide
+   cannot parse, or no file matching `file_map`. A `settings.json` that is not
+   valid JSON or has no hooks, and a mod manifest that is not valid JSON or has
+   no name, are not exit 2: the files derived from them are skipped with a
+   warning and the run goes on.
    `--allow-audit-warnings` logs the hits and carries on — only for a hit you
    have read and judged a false positive
 9. Prints a summary and `git diff --stat` — you review and commit manually
