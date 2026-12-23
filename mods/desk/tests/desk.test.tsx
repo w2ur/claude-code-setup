@@ -5,6 +5,7 @@ import { age, groupOf, parseLimits, parseSessions } from '../hooks/desk'
 import { flagOf, idOf, isId, sorted, taskOf } from '../hooks/tasks'
 import { beatsOf, lastAskOf, stampsOf } from '../hooks/transcript'
 import { LOOKS, deskLines, verdict, widthOf } from '../hooks/views'
+import { waitingIn } from '../hooks/waiting'
 
 const row = (o: object) => ({ sessionId: 's', cwd: '/x/Dev', name: 'n', startedAt: 1, ...o })
 
@@ -71,7 +72,7 @@ test('no control character reaches the drawing, whatever holds one', () => {
 
 test('an old reading of the limits says so', () => {
   const view = { readAt: 1, sessions: [], tasks: [], limits: { at: 0, windows: [{ kind: 'seven_day', percent: 20 }] } }
-  const drawn = (now: number) => deskLines({ view, look: 'factory', tick: 0, now, columns: 80 }).flat().map(s => s.text).join('')
+  const drawn = (now: number) => deskLines({ view, look: 'camp', tick: 0, now, columns: 80 }).flat().map(s => s.text).join('')
   expect(drawn(60_000)).not.toContain('limits read')
   expect(drawn(20 * 3_600_000)).toContain('limits read 20 h ago')
 })
@@ -168,11 +169,13 @@ test('every look fits every width', () => {
   for (const look of LOOKS) for (const columns of [34, 41, 57, 80, 140]) for (const line of deskLines({ view: v, look, now: HOUR, columns, tick: 3 })) expect(widthOf(line) <= columns).toBe(true)
 })
 
-test('/desk alone draws the factory', async ($, on) => {
+test('/desk alone draws the camp, a stored "factory" too', async ($, on) => {
   engine(on, { exitCode: 0, stderr: '', stdout: JSON.stringify([row({ name: 'Token ideas', status: 'waiting', waitingFor: 'input needed' })]) })
+  on('state.get', { plugin: 'desk', key: 'look' }, () => ({ value: { value: 'factory', version: 1 } }) as never)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   await $.command.run({ command: 'desk', args: '' } as never)
-  expect((await settle(ui, /◉──◉/)) !== undefined).toBe(true)
+  expect((await settle(ui, /▀/)) !== undefined).toBe(true)
+  expect((await settle(ui, /waiting 9 d/)) !== undefined).toBe(true)
   await ui.unmount()
 })
 
@@ -237,4 +240,144 @@ test('an unreadable file is said, and a bad call writes nothing', async ($, on) 
   expect((await call($, { action: 'list' })).result).toBe('1 task file is unreadable: the list is incomplete')
   for (const bad of [{ action: 'add', text: 'x' }, { action: 'add', who: 'owner', text: ' ' }, { action: 'add', who: 'owner', text: 'x', due: 'soon' }, { action: 'done', id: '../../x' }, { action: 'wipe' }]) expect((await call($, bad)).isError).toBe(true)
   expect(files.size).toBe(1)
+})
+
+test('a waiting block is found as it is really written, and nothing else is', () => {
+  for (const head of ['**Waiting on you**', '## Waiting on you', '## Still waiting on you', '**Ce qui reste de ton côté :**', '**Waiting on you:**', '**Waiting on you** (two items):', 'En attente de toi :', '**Ce qui t’attend**']) expect(waitingIn(`Done.\n\n${head}\n- Order the book`)).toEqual(['- Order the book'])
+  expect(waitingIn('**Waiting on you:** play them, then tell me.')).toEqual(['play them, then tell me.'])
+  expect(waitingIn('**En attente de toi**\nRien de ce plan. Restent ouverts :\n- Order the book')).toEqual(['- Order the book'])
+  for (const none of ['', 'Done.', '**Waiting on you:** nothing for now.', '**Waiting on you**\n(none)', '**Waiting on you:** no action needed.', '**En attente de toi**\n\nRien.', '**Waiting on you**', 'I am waiting on you to choose.', 'Waiting on you is what the block is called.', '```\n**Waiting on you**\n- Order the book\n```']) expect(waitingIn(none)).toBe(undefined)
+})
+
+const BLOCK = 'Done.\n\n**Waiting on you**\n- Order the book'
+const stop = async ($: any, text: string, active = false): Promise<string | undefined> => (await $.classic.Stop({ stop_hook_active: active, last_assistant_message: text })).block
+const turn = ($: any, agentId?: string): Promise<unknown> => $.turn.start({ text: 'go', turnId: 't', ...(agentId !== undefined && { agentId }) })
+// What the engine answers beneath the mod.
+function engineStart(on: any, stopped: () => object): void {
+  on('classic.Stop', stopped)
+  on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
+  on('session.end', (_: unknown, e: { sessionId: string }) => ({ sessionId: e.sessionId }))
+  on('command.register', () => ({ value: undefined }))
+  on('clock.every', () => ({ value: undefined }))
+  on('store.get', () => ({ value: undefined }))
+}
+const begin = ($: any, isInteractive: boolean): Promise<unknown> => $.session.start({ cwd: '/x', surface: isInteractive ? 'terminal' : null, isInteractive })
+
+test('a turn cannot end on a waiting block the list never heard of, and is asked once', async ($, on) => {
+  disk(on)
+  engineStart(on, () => ({}))
+  await begin($, true)
+  await turn($)
+  expect(await stop($, 'Done.')).toBe(undefined)
+  expect(await stop($, BLOCK)).toMatch(/open_tasks/)
+  expect(await stop($, `${BLOCK} again`, true)).toBe(undefined)
+  expect(await stop($, BLOCK)).toBe(undefined)
+})
+
+test('a turn that touched the list ends freely, the next one is asked again', async ($, on) => {
+  disk(on)
+  engineStart(on, () => ({}))
+  await begin($, true)
+  await turn($)
+  await call($, { action: 'list' })
+  expect(await stop($, BLOCK)).toBe(undefined)
+  await turn($)
+  expect(await stop($, BLOCK)).toBe(undefined)
+  expect(await stop($, `${BLOCK}\n- Call the shop`)).toMatch(/open_tasks/)
+})
+
+test("a job's answer is never held back, nor another hook's block replaced", async ($, on) => {
+  disk(on)
+  let said: object = {}
+  engineStart(on, () => said)
+  await begin($, false)
+  expect(await stop($, BLOCK)).toBe(undefined)
+  await begin($, true)
+  said = { block: 'tests are red' }
+  expect(await stop($, BLOCK)).toBe('tests are red')
+})
+
+// Regression: the first version read `stop_hook_active` as its own reminder.
+test("another hook's block does not use up the reminder, which still comes once", async ($, on) => {
+  disk(on)
+  let said: object = { block: 'tests are red' }
+  engineStart(on, () => said)
+  await begin($, true)
+  await turn($)
+  expect(await stop($, BLOCK)).toBe('tests are red')
+  said = {}
+  expect(await stop($, BLOCK, true)).toMatch(/open_tasks/)
+  for (let i = 0; i < 4; i++) expect(await stop($, `${BLOCK} v${i}`, true)).toBe(undefined)
+})
+
+// Regression: any call counted, a subagent's and a failed one included.
+test('only a call of the main turn that worked counts', async ($, on) => {
+  disk(on)
+  engineStart(on, () => ({}))
+  await begin($, true)
+  await turn($)
+  await call($, { action: 'list', agentId: 'a1' })
+  await call($, { action: 'add', text: 'no who' })
+  expect(await stop($, BLOCK)).toMatch(/open_tasks/)
+  await turn($)
+  await call($, { action: 'list' })
+  await turn($, 'a1')
+  expect(await stop($, `${BLOCK}\n- Call the shop`)).toBe(undefined)
+})
+
+test('a block that only lost an item is not asked again, unless the conversation was cleared', async ($, on) => {
+  disk(on)
+  engineStart(on, () => ({}))
+  await begin($, true)
+  await turn($)
+  await call($, { action: 'list' })
+  expect(await stop($, `${BLOCK}\n- Call the shop`)).toBe(undefined)
+  await turn($)
+  expect(await stop($, BLOCK)).toBe(undefined)
+  await $.session.end({ reason: 'clear', sessionId: 's', resume: {} } as never)
+  expect(await stop($, BLOCK)).toMatch(/open_tasks/)
+})
+
+test('what the hooks beneath said is kept', async ($, on) => {
+  disk(on)
+  let said: object = { preventContinuation: true }
+  engineStart(on, () => said)
+  await begin($, true)
+  await turn($)
+  expect(await stop($, BLOCK)).toBe(undefined)
+  said = { additionalContext: ['ctx'] }
+  const answer = await $.classic.Stop({ stop_hook_active: false, last_assistant_message: BLOCK })
+  expect(answer.additionalContext).toEqual(['ctx'])
+  expect(answer.block).toMatch(/open_tasks/)
+})
+
+// Regression: everything after the heading was compared, the next section included.
+test('only the items of the block count', () => {
+  const W = '**Waiting on you**\n'
+  expect(waitingIn(`${W}Nothing.\n\n## Files changed\n- a.ts`)).toBe(undefined)
+  expect(waitingIn(`${W}- A\n\nTests: 41 pass.`)).toEqual(['- A'])
+  expect(waitingIn(`${W}- A\n\n**Files**\n- a.ts`)).toEqual(['- A'])
+  expect(waitingIn(`${W}\n**Decisions**\n- A`)).toEqual(['- A'])
+  expect(waitingIn(`${W}- Nothing.`)).toBe(undefined)
+  expect(waitingIn(`${W}- None of the three drafts is sent: pick one`)).toEqual(['- None of the three drafts is sent: pick one'])
+})
+
+// Regression: each block replaced what was settled, and another hook's block hid it.
+test('an item once dealt with stays so for the conversation', async ($, on) => {
+  disk(on)
+  let said: object = { block: 'tests are red' }
+  engineStart(on, () => said)
+  const item = (x: string): string => `**Waiting on you**\n- ${x}`
+  await begin($, true)
+  await turn($)
+  await call($, { action: 'list' })
+  expect(await stop($, item('A'))).toBe('tests are red')
+  said = {}
+  await turn($)
+  await call($, { action: 'list' })
+  expect(await stop($, item('B'))).toBe(undefined)
+  await turn($)
+  expect(await stop($, item('A'))).toBe(undefined)
+  expect(await stop($, item('C'))).toMatch(/open_tasks/)
 })

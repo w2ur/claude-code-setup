@@ -53,11 +53,13 @@
 #                     -positive, while a wiped or never-populated ~/Dev still
 #                     trips it (Tree B in the tests: an empty ~/Dev is 0, always
 #                     under any positive floor).
-#   MAX_DELETE (1000) — ~3% of the ~30k files this mirror transfers. Large
-#                     enough that a legitimate bulk operation (a big refactor,
-#                     a lockfile regeneration) doesn't trip the guard; far
-#                     below "the iCloud copy is about to be wiped to match an
-#                     accidentally-emptied source", which is exactly the
+#   MAX_DELETE (10000) — about a third of the ~30k files this mirror
+#                     transfers. Owner decision 2026-12-23. At 1000 the guard
+#                     refused 20 nights in three months, every time for an
+#                     ordinary clean-up (the largest: 7957 files), never for a
+#                     wipe. Above them all, and still far below "the iCloud
+#                     copy is about to be wiped to match an accidentally
+#                     -emptied source", which is exactly the
 #                     failure this guard exists to catch. Used twice: as the
 #                     REFUSAL threshold (see pre-flight below) and, redundantly,
 #                     as rsync's own --max-delete on the real run.
@@ -130,7 +132,7 @@
 #   DEV_DIR                default $HOME/Dev
 #   ICLOUD_DIR              default $HOME/Library/Mobile Documents/com~apple~CloudDocs/dev-mirror
 #   DEV_SNAPSHOT_GIT_FLOOR  default 10  (see GIT_FLOOR above)
-#   DEV_SNAPSHOT_MAX_DELETE default 1000 (see MAX_DELETE above)
+#   DEV_SNAPSHOT_MAX_DELETE default 10000 (see MAX_DELETE above)
 #   DEV_SNAPSHOT_NOTIFY_STATE   default $HOME/.claude/dev-snapshot.notify-state
 #   DEV_SNAPSHOT_COOLDOWN_DAYS  default 7 (see COOLDOWN_DAYS above)
 #
@@ -256,7 +258,7 @@ ICLOUD_DIR="${ICLOUD_DIR:-$HOME/Library/Mobile Documents/com~apple~CloudDocs/dev
 MIRROR_DEST="$ICLOUD_DIR/Dev"
 
 GIT_FLOOR="${DEV_SNAPSHOT_GIT_FLOOR:-10}"
-MAX_DELETE="${DEV_SNAPSHOT_MAX_DELETE:-1000}"
+MAX_DELETE="${DEV_SNAPSHOT_MAX_DELETE:-10000}"
 
 case "${1:-}" in
   --dry-run) DRY_RUN=1 ;;

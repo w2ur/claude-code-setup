@@ -3,8 +3,8 @@ name: "Claude Code Setup"
 tagline_fr: "Mon workflow Claude Code, anonymisé et documenté."
 tagline_en: "My Claude Code workflow, anonymized and documented."
 about_en: "Claude Code hooks, agents and commands for running 10+ personal apps without babysitting every diff — MIT, hooks included."
-facts_fr: "9 commandes, 5 agents, 10 skills, 5 hooks et 9 mods."
-facts_en: "9 commands, 5 agents, 10 skills, 5 hooks and 9 mods."
+facts_fr: "9 commandes, 5 agents, 10 skills, 5 hooks et 7 mods."
+facts_en: "9 commands, 5 agents, 10 skills, 5 hooks and 7 mods."
 -->
 
 # Claude Code Setup
@@ -96,23 +96,17 @@ You type a command; it dispatches agents; agents load skills; hooks guard the wr
 </details>
 
 <details>
-<summary><strong>Mods (9)</strong> — TypeScript hooks into Claude Code itself</summary>
+<summary><strong>Mods (7)</strong> — TypeScript hooks into Claude Code itself</summary>
 
 - **panel** (`/panel`): the right panel; every other mod joins it as a tab
 - **context-bar**: the context window as a grid of squares, one colour per category
 - **usage-forecast** (`/limits`): each rate-limit window as a race, plus the fan-out guard
-- **agent-fleet** (`/fleet`): subagents and Workflow runs as small ASCII personas, plus the runs of every other live session
 - **portrait** (`/portrait`): the owner portrait drawn as a bust filled with its own text
-- **graphe** (`/graphe`): a writings graph drawn in ASCII
 - **plan-progress** (`/plans`): plans being executed and plans that stalled, read from the execution ledgers; writes nothing
 - **doc-view** (`/docs`): every markdown file Claude writes in the session, rendered in a tab as it lands; a list brings back earlier ones
-- **desk** (`/desk`): every session in one tab: who waits for an answer, what runs, the account limits and the open tasks
+- **desk** (`/desk`): every session as a tent in one camp: who waits for an answer, what runs, the account limits and the shared task list, which a turn may not end without updating
 
 </details>
-
-![The Fleet tab of the panel during one turn: six subagents of different types, each drawn as a persona carrying its type's prop, with a body shape per model tier from Haiku to Fable, working and finishing as the run goes](docs/media/mods.gif)
-
-![The Portrait tab on an invented persona: the bust drawn from the portrait's own text, the key points, the memory colours, the 30-day activity, recent memories and pending proposals; then the Graph tab, whole and centred on one node](docs/media/portrait-graphe.gif)
 
 ## Quick start
 

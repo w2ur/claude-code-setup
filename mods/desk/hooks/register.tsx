@@ -3,12 +3,14 @@ import type { EngineInterface, Register, SessionRateLimit } from 'claude-code'
 
 import type { Agent, DeskView, Limits, Row, Task } from '../types'
 import { SHOWN_MIN, agentFiles, agentOf, endedOf } from './agents'
+import { isAwake } from './camp'
 import { parseLimits, parseSessions } from './desk'
 import { PANE_COLUMNS } from './gfx'
 import { askedOf, idOf, listed, taskOf } from './tasks'
 import { beatsOf, jobOf, lastAskOf, stampsOf } from './transcript'
 import { LOOKS, deskLines } from './views'
 import type { Line, Look, Seg } from './views'
+import { REMINDER, waitingIn } from './waiting'
 
 const PANE = 'desk'
 const TITLE = 'Desk'
@@ -23,9 +25,17 @@ const PROPOSITION = /^proposition-\d{4}-\d{2}-\d{2}\.md$/
 
 const view = atom({ plugin: 'desk', key: 'view' } as const, {} as DeskView, { shape: 'desk-5' })
 const tick = atom({ plugin: 'desk', key: 'tick' } as const, 0)
-const look = atom({ plugin: 'desk', key: 'look' } as const, 'factory')
+const look = atom({ plugin: 'desk', key: 'look' } as const, 'camp')
 
 let isReading = false
+
+// Whether the main turn read or changed the task list; the waiting
+// items dealt with in this conversation, not asked about again; whether this
+// stop was already asked about (another hook's block is not ours).
+let isListTouched = false
+const settled = new Set<string>()
+let isAsked = false
+let isPersonHere = false
 
 const FRAME_MS = 250
 // Two minutes of full motion after a sign of the person, then one frame in
@@ -33,6 +43,7 @@ const FRAME_MS = 250
 // core to draw for nobody.
 const LIVELY_FRAMES = (2 * 60_000) / FRAME_MS
 const SLOW = 8
+const CAMP = 2
 let frames = 0
 let livelyUntil = LIVELY_FRAMES
 const wake = (): void => {
@@ -51,7 +62,8 @@ const KEPT_MS = 13 * 3_600_000
 type Held = { path: string; size: number; stamps: number[]; ask?: string }
 const held = new Map<string, Held>()
 
-const lookOf = (x: string): Look => LOOKS.find(l => l === x) ?? 'factory'
+// "factory" is what the camp replaced: a stored one reads as the camp.
+const lookOf = (x: string): Look => LOOKS.find(l => l === x) ?? 'camp'
 
 // Undefined unless absolute: `$.fs` resolves a relative path against the cwd.
 async function configDir($: EngineInterface): Promise<string | undefined> {
@@ -314,6 +326,7 @@ async function show($: EngineInterface): Promise<void> {
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
+    isPersonHere = e.isInteractive
     await $.tool
       .register({
         name: 'open_tasks',
@@ -336,7 +349,7 @@ export const register: Register = on => {
         whenToUse: 'When a session ends with something left open, or finishes something on the list',
       })
       .catch(() => undefined)
-    await $.command.register({ name: 'desk', description: 'Every session in one tab. /desk 1 the factory, 2 the day', argumentHint: '[1|2]' })
+    await $.command.register({ name: 'desk', description: 'Every session in one tab. /desk 1 the camp, 2 the day', argumentHint: '[1|2]' })
     if (!e.isInteractive) return next(e)
     $.clock.every(POLL_MS, () => {
       void (async () => {
@@ -348,6 +361,8 @@ export const register: Register = on => {
       if (frames > livelyUntil && frames % SLOW !== 0) return
       void (async () => {
         if (!(await isShown($))) return
+        // The camp only breathes, and only while a session works.
+        if (lookOf(await read($, look)) === 'camp' && (frames % CAMP !== 0 || !isAwake(await read($, view)))) return
         await update($, tick, n => n + 1)
       })().catch(() => undefined)
     })
@@ -391,7 +406,7 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'desk' }, async ($, e) => {
-    const asked = LOOKS[Number(e.args.trim()) - 1] ?? LOOKS.find(l => l === e.args.trim())
+    const asked = LOOKS[Number(e.args.trim()) - 1] ?? (e.args.trim() === 'factory' ? 'camp' : LOOKS.find(l => l === e.args.trim()))
     if (asked !== undefined) {
       await update($, look, () => asked)
       await $.store.set('look', asked).catch(() => undefined)
@@ -409,9 +424,41 @@ export const register: Register = on => {
     return { text: 'Desk opened.' }
   })
 
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) isListTouched = false
+
+    return next(e)
+  })
+
+  // A turn may not end on a "Waiting on you" block the task list never heard
+  // of. Asked once, never in a loop; and never in a `-p` run, where the answer
+  // is a job's output and a second message would replace it.
+  on('classic.Stop', async ($, e, next) => {
+    if (!e.stop_hook_active) isAsked = false
+    const below = await next(e)
+    const left = isPersonHere ? waitingIn(e.last_assistant_message ?? '') : undefined
+    if (left === undefined || left.every(l => settled.has(l))) return below
+    const isHeld = below.block !== undefined || below.preventContinuation === true
+    if (!isListTouched && (isHeld || isAsked)) return below
+    for (const l of left) settled.add(l)
+    if (isListTouched) return below
+    isAsked = true
+
+    return { ...below, block: REMINDER }
+  })
+
   on('tool.call', { tool: 'mcp__desk__open_tasks' }, async ($, e) => {
     const input: unknown = e
-    return await serve($, input as Record<string, unknown>).catch((err: unknown) => ({ result: `The task list failed: ${String(err)}`, isError: true as const }))
+    const said = await serve($, input as Record<string, unknown>).catch((err: unknown) => ({ result: `The task list failed: ${String(err)}`, isError: true as const }))
+    if (e.agentId === undefined && !('isError' in said)) isListTouched = true
+
+    return said
+  })
+
+  on('session.end', ($, e, next) => {
+    settled.clear()
+
+    return next(e)
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -437,7 +484,7 @@ export const register: Register = on => {
     }
 
     const text = (s: Seg, key: string) => (
-      <Text key={key} color={s.tone ?? s.color} dimColor={s.dim === true} bold={s.bold === true}>
+      <Text key={key} color={s.tone ?? s.color} backgroundColor={s.bg} dimColor={s.dim === true} bold={s.bold === true}>
         {s.text}
       </Text>
     )

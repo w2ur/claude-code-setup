@@ -43,8 +43,8 @@ TASKS_DAYS=7            # tasks/ entries older than this are deleted.
                         # .lock is ever held by a running process, so a
                         # "keep entries with a live session" rule would
                         # delete everything.
-SESSION_WATCH_DAYS=1    # state/session-watch/ -- dead agent-fleet session
-                        # files, and the desk mod's two caches, which any open
+SESSION_WATCH_DAYS=1    # state/session-watch/ -- files of a retired mod,
+                        # and the desk and limits caches, which any open
                         # session writes again. A live one does so every 15 s,
                         # so a day of silence is death; mtime alone decides.
                         # find -mtime +N rounds down: this matches files at

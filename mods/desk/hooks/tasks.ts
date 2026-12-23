@@ -60,6 +60,18 @@ export const sorted = (tasks: readonly Task[]): Task[] =>
     .filter(t => t.status === 'open')
     .sort((a, b) => Number(a.who === 'claude') - Number(b.who === 'claude') || (a.due ?? '9').localeCompare(b.due ?? '9') || a.addedAt - b.addedAt)
 
+// The same list as it is read on the tab: whatever is late or due within
+// three days first, whoever acts, then the owner's, then Claude's.
+const SOON_DAYS = 3
+export function soonFirst(tasks: readonly Task[], now: number): { soon: Task[]; mine: Task[]; claude: Task[] } {
+  const until = dayOf(now + SOON_DAYS * DAY)
+  const all = sorted(tasks)
+  const isSoon = (t: Task): boolean => t.due !== undefined && t.due <= until
+  const rest = all.filter(t => !isSoon(t))
+
+  return { soon: all.filter(isSoon), mine: rest.filter(t => t.who === 'owner'), claude: rest.filter(t => t.who === 'claude') }
+}
+
 export type Flag = { text: string; isLate: boolean }
 export function flagOf(t: Task, now: number): Flag | undefined {
   const today = dayOf(now)

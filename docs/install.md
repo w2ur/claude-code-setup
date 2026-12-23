@@ -20,7 +20,7 @@ The helper scripts land in `~/.claude/scripts/` (published here as [`claude-scri
 
 Copying the scripts is not enough — hooks don't run until they're registered in `~/.claude/settings.json`. Merge `hooks/settings.hooks.json` into your own settings file (`jq -s '.[0] * .[1]' ~/.claude/settings.json claude-code-setup/hooks/settings.hooks.json > /tmp/settings.merged.json && mv /tmp/settings.merged.json ~/.claude/settings.json` if you don't already have a `hooks` key — see [`hooks/README.md`](../hooks/README.md) for the manual-merge path if you do, plus how to verify a hook actually fired).
 
-Mods are the same: copying `mods/` loads nothing. List each mod folder in `CLAUDE_CODE_PLUGIN_DIRS`, colon-separated, in the `env` block of `~/.claude/settings.json` (for example `"CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods/context-bar:~/.claude/mods/usage-forecast:~/.claude/mods/agent-fleet:~/.claude/mods/portrait:~/.claude/mods/graphe:~/.claude/mods/panel"`), then start a new session.
+Mods are the same: copying `mods/` loads nothing. List each mod folder in `CLAUDE_CODE_PLUGIN_DIRS`, colon-separated, in the `env` block of `~/.claude/settings.json` (for example `"CLAUDE_CODE_PLUGIN_DIRS": "~/.claude/mods/context-bar:~/.claude/mods/usage-forecast:~/.claude/mods/portrait:~/.claude/mods/panel"`), then start a new session.
 
 Then edit `CLAUDE.md` and the agent files to replace `{github-username}`, `{portfolio-site}`, and other placeholders with your own values.
 

@@ -267,6 +267,12 @@ function glide(views: readonly UsageWindowView[]): Map<string, number> {
   return out
 }
 
+async function openPane($: EngineInterface): Promise<void> {
+  drawn.clear()
+  await seed($).catch(() => undefined)
+  await $.ui.open({ id: PANE, title: TITLE, columns: PANE_COLUMNS })
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await seed($).catch(() => undefined)
@@ -302,6 +308,7 @@ export const register: Register = on => {
       })().catch(() => undefined)
     })
     isPanelUp = (await $.store.get('isPanelUp').catch(() => false)) === true
+    if ((await $.store.get('paneOpen').catch(() => false)) === true) void $.ui.open({ id: PANE, title: TITLE, columns: PANE_COLUMNS }).catch(() => undefined)
     await $.command.register({ name: 'limits', description: 'The usage limits in full: pace, projection and the fan-out guard' }).catch(() => undefined)
 
     return next(e)
@@ -330,13 +337,21 @@ export const register: Register = on => {
     return deny === undefined ? next(e) : { deny }
   })
 
-  // Desk draws the limits in the panel, so this mod adds no tab there; it only
-  // notes whether the panel is up, since the band then has nothing to add.
+  // The panel mod's /panel: this tab follows it, and the band then has nothing
+  // to add.
   on('command.run', { command: 'panel' }, async ($, e, next) => {
     const answer = await next(e)
     if (answer.text === PANEL_OPENED || answer.text === PANEL_CLOSED) {
       isPanelUp = answer.text === PANEL_OPENED
       await $.store.set('isPanelUp', isPanelUp).catch(() => undefined)
+      // The panel's answer stands whatever happens to this tab.
+      try {
+        if (isPanelUp) await openPane($)
+        else await $.ui.close({ id: PANE })
+        await $.store.set('paneOpen', isPanelUp)
+      } catch {
+        // The tab is this mod's affair.
+      }
       $.ui.invalidate('ui.render')
     }
 
@@ -357,6 +372,7 @@ export const register: Register = on => {
 
   // Desk closed by hand: nothing draws the limits any more, the band does.
   on('ui.close', async ($, e, next) => {
+    if (e.id === PANE && e.origin.kind === 'person') await $.store.set('paneOpen', false).catch(() => undefined)
     if (e.id === 'desk' && e.origin.kind === 'person') {
       isPanelUp = false
       await $.store.set('isPanelUp', false).catch(() => undefined)
@@ -369,12 +385,12 @@ export const register: Register = on => {
   on('command.run', { command: 'limits' }, async $ => {
     if (await isPaneOpen($)) {
       await $.ui.close({ id: PANE })
+      await $.store.set('paneOpen', false).catch(() => undefined)
 
       return { text: 'Limits closed.' }
     }
-    drawn.clear()
-    await seed($).catch(() => undefined)
-    await $.ui.open({ id: PANE, title: TITLE, columns: PANE_COLUMNS })
+    await openPane($)
+    await $.store.set('paneOpen', true).catch(() => undefined)
 
     return { text: 'Limits opened.' }
   })

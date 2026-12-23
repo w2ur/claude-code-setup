@@ -166,7 +166,7 @@ test('a calm window leaves the band to the open panel', async ($, on) => {
   await ui.unmount()
 })
 
-test('/panel opens no tab here, and quiets the band while it is up', async ($, on) => {
+test('/panel opens and closes the limits tab, and quiets the band while it is up', async ($, on) => {
   const opens: string[] = []
   let text = 'Panel opened.'
   on('clock.now', () => ({ value: 0 }))
@@ -178,6 +178,11 @@ test('/panel opens no tab here, and quiets the band while it is up', async ($, o
     opens.push(e.id)
     return { value: { isPlaced: true } }
   })
+  const closes: string[] = []
+  on('ui.close', (_, e) => {
+    closes.push(e.id)
+    return { value: undefined }
+  })
   await measure($, 30)
   await $.command.run(commandRun('panel'))
   let ui = await $.ui.mount(BAND)
@@ -188,7 +193,8 @@ test('/panel opens no tab here, and quiets the band while it is up', async ($, o
   ui = await $.ui.mount(BAND)
   expect(await ui.find({ type: 'Text', text: /^5h $/ })).toBeDefined()
   await ui.unmount()
-  expect(opens).toEqual([])
+  expect(opens).toEqual(['limits'])
+  expect(closes).toEqual(['limits'])
 })
 
 test('/limits opens the pane', async ($, on) => {
