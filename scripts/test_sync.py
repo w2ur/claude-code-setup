@@ -967,3 +967,27 @@ def test_generator_exits_2_when_the_guide_cannot_be_spliced(tmp_path, monkeypatc
     monkeypatch.setattr("sys.argv", ["generate_workflow_guide.py", "--source", str(source)])
 
     assert guide.main() == 2
+
+
+# ── Names behind a string escape ────────────────────────────────
+
+NAME_RULE = {r"\bprivapp\b(?!-)": "my-demo-app"}
+
+
+@pytest.mark.parametrize("escape", ["\\u003c", "\\n", "\\r", "\\t", "\\x3c", "\\\\n"])
+def test_a_name_behind_a_string_escape_is_anonymized_and_audited(escape):
+    # Regression: an escape ends in a letter or digit, so a \b rule saw no
+    # boundary before the name: it was published and the audit said clean.
+    text = f'args: "{escape}privapp | other{escape}"'
+
+    assert sync.audit_text("x.html", text, [r"\bprivapp\b"]) != []
+    assert anonymize(text, [], NAME_RULE)[0] == f'args: "{escape}my-demo-app | other{escape}"'
+
+
+def test_the_audit_reads_an_escaped_letter():
+    assert sync.audit_text("x.html", 'who: "Z\\u00e9lie"', ["Zélie"]) != []
+
+
+def test_anonymize_leaves_escapes_and_private_use_glyphs_as_they_were():
+    text = 'a \\u003c \\n \\\\n \\u00e9 \\x41 C:\\new \U0010f000 \U0010f001'
+    assert anonymize(text, [], NAME_RULE) == (text, 0)

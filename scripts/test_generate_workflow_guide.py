@@ -540,3 +540,30 @@ def test_an_argument_hint_stored_with_a_literal_angle_bracket_is_not_drift():
     todos: list[str] = []
     _args_with_drift_check('  { name: "/x", args: "<path>", args_en: "<path>" },', "<path>", "command /x", todos)
     assert todos == []
+
+
+def _publish(tmp_path, monkeypatch, src, live, *, patterns=None, skip=()) -> str:
+    """The published guide, generated from `src` and `live` into tmp_path."""
+    dest = tmp_path / "published.html"
+    monkeypatch.setattr(guide_module, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(guide_module, "LIVE_GUIDE", live)
+    monkeypatch.setattr(guide_module, "DEST_GUIDE", dest)
+    guide_module.generate_guide(src, [], patterns, dry_run=False, skip=skip)
+    return dest.read_text(encoding="utf-8")
+
+
+def test_a_private_name_behind_an_escaped_bracket_is_not_published(tmp_path, monkeypatch):
+    # Regression: js_str escaped < before the rules ran, and `\bprivapp\b` does
+    # not match in `\u003cprivapp`. Both the derived hint and the prose a
+    # previous --live already escaped have to come out clean.
+    src, live = _live_source(tmp_path), _live_guide(tmp_path)
+    _write_command(src, "pick", '---\nargument-hint: "<privapp | other>"\n---\n')
+    write_live(src, live)
+    assert "\\u003cprivapp" in live.read_text(encoding="utf-8")
+    _write_command(src, "fresh", '---\nargument-hint: "<privapp | new>"\n---\n')
+
+    published = _publish(tmp_path, monkeypatch, src, live, patterns={r"\bprivapp\b": "my-demo-app"})
+
+    assert "privapp" not in published
+    assert "\\u003cmy-demo-app | other>" in published
+    assert "\\u003cmy-demo-app | new>" in published

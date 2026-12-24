@@ -320,6 +320,39 @@ def build_replacements(raw: dict) -> list[tuple[str, str]]:
     return sorted(raw.items(), key=lambda kv: len(kv[0]), reverse=True)
 
 
+# A string escape as source code spells it: `\n`, `\u003c`, `\x3c`, behind any
+# number of backslashes. Its last character is a letter or a digit, so in
+# `\u003cjane` there is no word boundary before `jane` and a `\b` rule, or the
+# audit, reads past the name.
+_ESCAPE = re.compile(r"\\+(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|[nrt])")
+
+
+def _escaped_char(m: re.Match) -> str:
+    """The character an escape stands for; every whitespace escape is a space."""
+    code = m.group(1) or m.group(2)
+    return chr(int(code, 16)) if code else " "
+
+
+def _mask_escapes(content: str) -> tuple[str, dict[str, str]]:
+    """Swap each escape of a non-word character for one unused private-use one.
+
+    Rules then see a boundary where the reader of the string will see one.
+    Returns the masked text and the {stand-in: escape} map that undoes it.
+    """
+    unused = (c for c in map(chr, range(0x10F000, 0x10FFFE)) if c not in content)
+    stand_ins: dict[str, str] = {}
+
+    def swap(m: re.Match) -> str:
+        if re.match(r"\w", _escaped_char(m)):
+            return m.group(0)
+        if m.group(0) not in stand_ins:
+            stand_ins[m.group(0)] = next(unused)
+        return stand_ins[m.group(0)]
+
+    masked = _ESCAPE.sub(swap, content)
+    return masked, {char: escape for escape, char in stand_ins.items()}
+
+
 def anonymize(
     content: str,
     replacements: list[tuple[str, str]],
@@ -334,11 +367,15 @@ def anonymize(
     means a private paragraph can never be "saved" by a replacement rule that
     happens to launder it into something that looks publishable.
 
+    Rules run on text whose string escapes are masked (see _ESCAPE), and the
+    escapes are put back afterwards.
+
     Returns (anonymized_content, replacement_count). Redacted regions are NOT
     counted as replacements: the two are different operations and the caller
     reports the replacement count per file.
     """
     content, _regions = redact(content, origin)
+    content, escapes = _mask_escapes(content)
     count = 0
 
     # Exact replacements (longest first)
@@ -356,6 +393,8 @@ def anonymize(
                 content = re.sub(pattern, replacement, content)
                 count += len(matches)
 
+    for char, escape in escapes.items():
+        content = content.replace(char, escape)
     return content, count
 
 
@@ -562,11 +601,15 @@ class AuditError(RuntimeError):
 
 
 def audit_text(rel: str, content: str, audit_patterns: list[str]) -> list[str]:
-    """One warning per (line, pattern) hit in `content`, named by `rel`."""
+    """One warning per (line, pattern) hit in `content`, named by `rel`.
+
+    Each line is read as written and with its string escapes decoded.
+    """
     warnings: list[str] = []
     for i, line in enumerate(content.splitlines(), 1):
+        views = {line, _ESCAPE.sub(_escaped_char, line)}
         for pattern in audit_patterns:
-            if re.search(pattern, line, re.IGNORECASE):
+            if any(re.search(pattern, view, re.IGNORECASE) for view in views):
                 warnings.append(f"  {rel}:{i}  matches '{pattern}': {line.strip()[:120]}")
     return warnings
 
