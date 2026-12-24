@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+import generate_workflow_guide as guide_module
 from generate_workflow_guide import (
     GuideError,
     _field_arr,
@@ -469,3 +470,32 @@ def test_check_reports_a_hand_edited_renderer(tmp_path):
 def test_the_published_guide_carries_the_current_head_and_renderer():
     published = (Path(__file__).resolve().parent.parent / "docs" / "workflow-guide.html").read_text(encoding="utf-8")
     assert apply_template(published) == published
+
+
+def test_the_published_guide_drops_every_entry_the_sync_skips(tmp_path, monkeypatch):
+    # Regression: the guide never read `skip`, so a private command kept out of
+    # commands/ was still named and described in the published guide.
+    src, live = _live_source(tmp_path), _live_guide(tmp_path)
+    (src / "commands" / "private-demo.md").write_text("---\nmodel: opus\n---\n", encoding="utf-8")
+    (src / "agents" / "secretary.md").write_text("---\nname: secretary\nskills: [conv]\n---\n", encoding="utf-8")
+    (src / "skills" / "vendored").mkdir()
+    (src / "skills" / "vendored" / "SKILL.md").write_text("---\nname: vendored\n---\n", encoding="utf-8")
+    (src / "hooks" / "quiet").mkdir()
+    (src / "hooks" / "quiet" / "hook.sh").write_text("exit 0\n", encoding="utf-8")
+    settings = json.loads((src / "settings.json").read_text(encoding="utf-8"))
+    settings["hooks"]["Stop"] = [{"hooks": [{"command": "~/.claude/hooks/quiet/hook.sh"}]}]
+    (src / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    _write_mod(src, "secretmod", "")
+    dest = tmp_path / "published.html"
+    monkeypatch.setattr(guide_module, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(guide_module, "LIVE_GUIDE", live)
+    monkeypatch.setattr(guide_module, "DEST_GUIDE", dest)
+    skip = ["commands/private-demo.md", "agents/secretary.md", "skills/vendored/**", "hooks/quiet/**", "mods/secretmod/**"]
+
+    guide_module.generate_guide(src, [], None, dry_run=False, skip=skip)
+
+    published = dest.read_text(encoding="utf-8")
+    for private in ("private-demo", "secretary", "vendored", "quiet", "secretmod"):
+        assert private not in published
+    for public in ('name: "/audit"', 'name: "troubleshooter"', 'name: "conv"', 'name: "secret-scan"'):
+        assert public in published

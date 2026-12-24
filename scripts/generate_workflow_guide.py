@@ -74,6 +74,7 @@ from sync import (  # noqa: E402
     build_replacements,
     load_config,
     read_hooks_config,
+    should_skip,
 )
 
 log = logging.getLogger("sync.workflow")
@@ -114,6 +115,11 @@ def read_frontmatter(path: Path) -> dict:
     if not isinstance(data, dict):
         raise yaml.YAMLError(f"{path}: frontmatter is not a mapping")
     return data
+
+
+def _published(source: Path, path: Path, skip) -> bool:
+    """False for a source file that `skip` keeps out of the public repo."""
+    return not should_skip(str(path.relative_to(source)), list(skip))
 
 
 def js_str(value: str) -> str:
@@ -271,11 +277,15 @@ def _args_with_drift_check(prev: str, arg_hint: str, entry: str, todos: list[str
     return args_val, args_en_val
 
 
-def build_commands(source: Path, existing: dict, existing_order: list[str]) -> tuple[list[str], list[str]]:
+def build_commands(
+    source: Path, existing: dict, existing_order: list[str], skip=()
+) -> tuple[list[str], list[str]]:
     lines: list[str] = []
     todos: list[str] = []
     live: dict[str, dict] = {}
     for f in sorted((source / "commands").glob("*.md")):
+        if not _published(source, f, skip):
+            continue
         fm = read_frontmatter(f)
         name = "/" + f.stem
         allowed = str(fm.get("allowed-tools", "") or "")
@@ -331,11 +341,15 @@ def build_commands(source: Path, existing: dict, existing_order: list[str]) -> t
     return lines, todos
 
 
-def build_agents(source: Path, existing: dict, existing_order: list[str]) -> tuple[list[str], list[str]]:
+def build_agents(
+    source: Path, existing: dict, existing_order: list[str], skip=()
+) -> tuple[list[str], list[str]]:
     lines: list[str] = []
     todos: list[str] = []
     live: dict[str, dict] = {}
     for f in sorted((source / "agents").glob("*.md")):
+        if not _published(source, f, skip):
+            continue
         fm = read_frontmatter(f)
         name = str(fm.get("name") or f.stem)
         live[name] = {
@@ -374,13 +388,17 @@ def build_agents(source: Path, existing: dict, existing_order: list[str]) -> tup
     return lines, todos
 
 
-def build_skills(source: Path, existing: dict, existing_order: list[str]) -> tuple[list[str], list[str]]:
+def build_skills(
+    source: Path, existing: dict, existing_order: list[str], skip=()
+) -> tuple[list[str], list[str]]:
     lines: list[str] = []
     todos: list[str] = []
 
     # Which agents declare each skill (for the `preloaded` field).
     preload_map: dict[str, list[str]] = {}
     for f in sorted((source / "agents").glob("*.md")):
+        if not _published(source, f, skip):
+            continue
         fm = read_frontmatter(f)
         agent_name = str(fm.get("name") or f.stem)
         for sk in fm.get("skills") or []:
@@ -388,6 +406,8 @@ def build_skills(source: Path, existing: dict, existing_order: list[str]) -> tup
 
     live: dict[str, dict] = {}
     for skill_md in sorted((source / "skills").glob("*/SKILL.md")):
+        if not _published(source, skill_md, skip):
+            continue
         fm = read_frontmatter(skill_md)
         dir_name = skill_md.parent.name
         name = str(fm.get("name") or dir_name)
@@ -455,7 +475,9 @@ def _hook_event_map(source: Path) -> dict[str, list[tuple[str, str]]]:
     return mapping
 
 
-def build_hooks(source: Path, existing: dict, existing_order: list[str]) -> tuple[list[str], list[str]]:
+def build_hooks(
+    source: Path, existing: dict, existing_order: list[str], skip=()
+) -> tuple[list[str], list[str]]:
     lines: list[str] = []
     todos: list[str] = []
     event_map = _hook_event_map(source)
@@ -463,6 +485,8 @@ def build_hooks(source: Path, existing: dict, existing_order: list[str]) -> tupl
     live: dict[str, dict] = {}
     for hook_sh in sorted((source / "hooks").glob("*/hook.sh")):
         name = hook_sh.parent.name
+        if not _published(source, hook_sh, skip):
+            continue
         if name not in event_map:
             continue  # present on disk but not registered in settings.json
         script = hook_sh.read_text(encoding="utf-8", errors="ignore")
@@ -540,7 +564,9 @@ def _mod_modules(mod_dir: Path) -> list[Path]:
     return [hooks_json.parent / m for m in modules]
 
 
-def build_mods(source: Path, existing: dict, existing_order: list[str]) -> tuple[list[str], list[str]]:
+def build_mods(
+    source: Path, existing: dict, existing_order: list[str], skip=()
+) -> tuple[list[str], list[str]]:
     """One entry per `mods/*/.claude-plugin/plugin.json`.
 
     Derived: name (manifest), commands (command.run filters), loaded (listed in
@@ -556,6 +582,8 @@ def build_mods(source: Path, existing: dict, existing_order: list[str]) -> tuple
     live: dict[str, dict] = {}
     for manifest in sorted((source / "mods").glob("*/.claude-plugin/plugin.json")):
         mod_dir = manifest.parent.parent
+        if not _published(source, manifest, skip):
+            continue
         try:
             data = json.loads(manifest.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
@@ -652,9 +680,12 @@ def apply_template(html: str) -> str:
     return f"{data}{RENDERER_TITLE}\n<script>\n{renderer}</script>\n</body>\n</html>\n"
 
 
-def render_arrays(source: Path, html: str) -> tuple[str, list[str]]:
+def render_arrays(source: Path, html: str, skip=()) -> tuple[str, list[str]]:
     """Return `html` with every DATA array rebuilt from live config, and the
     repo's head and renderer spliced in (see apply_template).
+
+    `skip` is the public path's: entries whose source matches it are dropped.
+    The live guide is the owner's own, and lists everything.
 
     Raises GuideError when the result would be vacuous: a guide missing one of
     the `const NAME = [` blocks (the substitution would silently match
@@ -672,7 +703,7 @@ def render_arrays(source: Path, html: str) -> tuple[str, list[str]]:
         if not has_block and arr_name not in MAY_BE_EMPTY:
             raise GuideError(f"the guide has no `const {arr_name} = [` block")
         by_name, order = parse_existing(html, arr_name, "name")
-        body_lines, arr_todos = builder(source, by_name, order)
+        body_lines, arr_todos = builder(source, by_name, order, skip)
         if not body_lines and arr_name not in MAY_BE_EMPTY:
             raise GuideError(f"live config under {source} yields no {arr_name} entries")
         if not has_block:
@@ -695,7 +726,7 @@ def render_arrays(source: Path, html: str) -> tuple[str, list[str]]:
 
 
 def generate_guide(
-    source: Path, replacements, patterns, dry_run: bool
+    source: Path, replacements, patterns, dry_run: bool, *, skip
 ) -> tuple[list[str], bool]:
     """Rewrite docs/workflow-guide.html DATA arrays from live config.
 
@@ -711,7 +742,7 @@ def generate_guide(
     # "0 hooks" and drop every HOOKS entry without warning, while README.md
     # still claims four. Leave the published guide alone instead.
     try:
-        html, all_todos = render_arrays(source, LIVE_GUIDE.read_text(encoding="utf-8"))
+        html, all_todos = render_arrays(source, LIVE_GUIDE.read_text(encoding="utf-8"), skip)
     except GuideError as exc:
         log.warning("Skipping %s (%s; existing guide left untouched)", DEST_GUIDE.relative_to(REPO_ROOT), exc)
         return [], False
@@ -831,7 +862,9 @@ def main() -> int:
         config = load_config(Path(__file__).resolve().parent / "anonymization.yaml")
         replacements = build_replacements(config["replacements"])
         patterns = config.get("patterns")
-        todos, _stale = generate_guide(args.source, replacements, patterns, args.dry_run)
+        todos, _stale = generate_guide(
+            args.source, replacements, patterns, args.dry_run, skip=config.get("skip") or []
+        )
     if todos:
         log.info("Entries needing hand-written prose:")
         for t in todos:

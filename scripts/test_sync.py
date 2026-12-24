@@ -164,7 +164,7 @@ def test_generate_guide_leaves_the_published_guide_alone(tmp_path, monkeypatch, 
     monkeypatch.setattr(guide, "DEST_GUIDE", dest)
 
     source = _write_settings(tmp_path, body)
-    todos, stale = guide.generate_guide(source, [], None, dry_run=False)
+    todos, stale = guide.generate_guide(source, [], None, dry_run=False, skip=[])
 
     assert (todos, stale) == ([], False)
     assert dest.read_text(encoding="utf-8") == "PUBLISHED"

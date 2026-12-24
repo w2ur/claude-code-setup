@@ -979,7 +979,9 @@ def run_sync(
     # Local import to avoid a circular import at module load time.
     from generate_workflow_guide import generate_guide
 
-    guide_todos, guide_stale = generate_guide(source, replacements, patterns, dry_run)
+    guide_todos, guide_stale = generate_guide(
+        source, replacements, patterns, dry_run, skip=skip_patterns
+    )
     if guide_stale:
         stale += 1
 
