@@ -69,6 +69,8 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sync import (  # noqa: E402
     DEFAULT_SOURCE,
+    REDACT_BEGIN,
+    REDACT_END,
     REPO_ROOT,
     anonymize,
     build_replacements,
@@ -706,6 +708,13 @@ def render_arrays(source: Path, html: str, skip=()) -> tuple[str, list[str]]:
         has_block = extract_block(html, arr_name) is not None
         if not has_block and arr_name not in MAY_BE_EMPTY:
             raise GuideError(f"the guide has no `const {arr_name} = [` block")
+        block = extract_block(html, arr_name)
+        if block and (REDACT_BEGIN in block.group(1) or REDACT_END in block.group(1)):
+            # The rebuild drops a marker's comment line, and with it the redaction.
+            raise GuideError(
+                f"a SYNC-PRIVATE marker inside the generated {arr_name} array would be lost: "
+                "keep the source out with `skip` instead"
+            )
         by_name, order = parse_existing(html, arr_name, "name")
         body_lines, arr_todos = builder(source, by_name, order, skip)
         if not body_lines and arr_name not in MAY_BE_EMPTY:

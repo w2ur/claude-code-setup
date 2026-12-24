@@ -509,3 +509,17 @@ def test_template_refuses_a_guide_with_two_renderer_markers():
     )
     with pytest.raises(GuideError, match="2"):
         apply_template(html)
+
+
+@pytest.mark.parametrize("marker", ["SYNC-PRIVATE:BEGIN", "SYNC-PRIVATE:END"])
+def test_a_private_marker_inside_a_generated_array_is_refused(tmp_path, marker):
+    # Regression: rebuilding an array drops a comment line, so the markers
+    # vanished and what they enclosed was published.
+    src, live = _live_source(tmp_path), _live_guide(tmp_path)
+    html = live.read_text(encoding="utf-8")
+    live.write_text(html.replace("const COMMANDS = [\n", f"const COMMANDS = [\n  // {marker}\n"), encoding="utf-8")
+
+    code, report = check_live(src, live)
+
+    assert code == 2
+    assert "SYNC-PRIVATE" in report[0] and "COMMANDS" in report[0]
