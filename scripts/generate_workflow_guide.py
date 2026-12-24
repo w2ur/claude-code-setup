@@ -817,8 +817,8 @@ def check_live(source: Path, guide: Path) -> tuple[int, list[str]]:
             raise GuideError(f"live guide not found: {guide}")
         current = guide.read_text(encoding="utf-8")
         rendered, todos = render_arrays(source, current)
-    except (GuideError, OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
-        return 2, [f"could not run: {exc}"]
+    except Exception as exc:  # see main(): any type, all of it unknown
+        return 2, [f"could not run: {type(exc).__name__}: {exc}"]
 
     report: list[str] = []
     for arr_name, _builder in ARRAYS:
@@ -868,22 +868,25 @@ def main() -> int:
             print(f"no drift: {args.guide}")
         return code
 
-    if args.live:
-        try:
+    # Every type, as in sync.run_sync(): a wrong-typed value (`skills: 5`)
+    # raises whatever the builder happens to hit, and an uncaught exception
+    # exits 1, the code that means "a finding".
+    try:
+        if args.live:
             todos = write_live(args.source, args.guide)
-        except (GuideError, OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
-            log.error("could not run: %s", exc)
-            return 2
-        log.info("rewrote the generated parts of %s", args.guide)
-    else:
-        config = load_config(Path(__file__).resolve().parent / "anonymization.yaml")
-        replacements = build_replacements(config["replacements"])
-        patterns = config.get("patterns")
-        todos, stale = generate_guide(
-            args.source, replacements, patterns, args.dry_run, skip=config.get("skip") or []
-        )
-        if stale is None:
-            return 2
+            log.info("rewrote the generated parts of %s", args.guide)
+        else:
+            config = load_config(Path(__file__).resolve().parent / "anonymization.yaml")
+            replacements = build_replacements(config["replacements"])
+            patterns = config.get("patterns")
+            todos, stale = generate_guide(
+                args.source, replacements, patterns, args.dry_run, skip=config.get("skip") or []
+            )
+            if stale is None:
+                return 2
+    except Exception as exc:
+        log.error("could not run: %s: %s", type(exc).__name__, exc)
+        return 2
     if todos:
         log.info("Entries needing hand-written prose:")
         for t in todos:

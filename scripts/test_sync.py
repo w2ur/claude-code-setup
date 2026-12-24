@@ -1017,3 +1017,28 @@ def _generate(source, monkeypatch, *argv) -> int:
     monkeypatch.setattr(guide, "load_config", lambda _path: {"replacements": {}})
     monkeypatch.setattr("sys.argv", ["generate_workflow_guide.py", "--source", str(source), *argv])
     return guide.main()
+
+
+# "unbalanced marker" is in the live guide, which only the publishing mode redacts.
+@pytest.mark.parametrize(
+    ("mode", "breakage"),
+    [
+        *[(mode, b) for mode in ("--dry-run", "--live", "--check") for b in ("bad agent YAML", "wrong-typed value")],
+        ("--dry-run", "unbalanced marker"),
+    ],
+)
+def test_a_source_the_generator_cannot_use_exits_2(tmp_path, monkeypatch, mode, breakage):
+    # Regression: the default mode let the exception out, and a traceback exits
+    # 1, the code of a finding. A wrong-typed value did it in every mode.
+    source, _repo_dir = _guided_repo(tmp_path, monkeypatch)
+    agent = source / "agents" / "troubleshooter.md"
+    if breakage == "bad agent YAML":
+        agent.write_text("---\nname: a: b\n---\n", encoding="utf-8")
+    elif breakage == "wrong-typed value":
+        agent.write_text("---\nskills: 5\n---\n", encoding="utf-8")
+    else:
+        live = guide.LIVE_GUIDE
+        html = live.read_text(encoding="utf-8")
+        live.write_text(html.replace("<!-- prose", f"<!-- {sync.REDACT_BEGIN} -->\n<!-- prose"), encoding="utf-8")
+
+    assert _generate(source, monkeypatch, "--guide", str(guide.LIVE_GUIDE), mode) == 2
