@@ -15,8 +15,9 @@ The workflow guide carries JS array literals — COMMANDS, AGENTS, SKILLS,
 HOOKS, MODS (the ARRAYS tuple below is the list) — that used to be
 hand-maintained and drifted from the real ~/.claude/ configuration. This
 module rebuilds those arrays from the live frontmatter / settings.json / mod
-manifests and rewrites ONLY those arrays, leaving the
-renderer, the SCENARIOS array and everything else byte-for-byte untouched.
+manifests. The page's <head> and renderer are spliced in from
+scripts/workflow-guide/. The SCENARIOS array and everything else in the guide
+stay byte-for-byte untouched.
 
 Three modes:
   --live   rewrite the arrays of the live guide (~/Dev/workflow-guide.html)
@@ -79,6 +80,13 @@ log = logging.getLogger("sync.workflow")
 
 LIVE_GUIDE = Path.home() / "Dev" / "workflow-guide.html"
 DEST_GUIDE = REPO_ROOT / "docs" / "workflow-guide.html"
+
+# The parts of the page that are code rather than data live in this repo, as
+# plain JavaScript: a guide needs no compiler, in the browser or here.
+TEMPLATE_DIR = Path(__file__).resolve().parent / "workflow-guide"
+HEAD_RE = re.compile(r"<head>.*?</head>", re.DOTALL)
+RENDERER_MARKER = "<!-- ======= RENDERER"
+RENDERER_TITLE = RENDERER_MARKER + " — source: scripts/workflow-guide/renderer.js, do NOT edit here. ======= -->"
 
 ARROW = "→"  # → used in hook event labels
 
@@ -628,8 +636,25 @@ def _replace_block(html: str, name: str, body_lines: list[str]) -> str:
     )
 
 
+def apply_template(html: str) -> str:
+    """Return `html` with the repo's <head> and renderer spliced in.
+
+    Everything from the renderer marker to the end of the file is replaced. A
+    guide without a head or a marker raises GuideError: leaving it as it is
+    would look like an up-to-date page while running someone else's renderer.
+    """
+    if not HEAD_RE.search(html) or RENDERER_MARKER not in html:
+        raise GuideError(f"the guide has no <head> or no `{RENDERER_MARKER}` marker")
+    head = (TEMPLATE_DIR / "head.html").read_text(encoding="utf-8").rstrip("\n")
+    renderer = (TEMPLATE_DIR / "renderer.js").read_text(encoding="utf-8")
+    html = HEAD_RE.sub(lambda _m: head, html, count=1)
+    data = html[: html.index(RENDERER_MARKER)]
+    return f"{data}{RENDERER_TITLE}\n<script>\n{renderer}</script>\n</body>\n</html>\n"
+
+
 def render_arrays(source: Path, html: str) -> tuple[str, list[str]]:
-    """Return `html` with every DATA array rebuilt from live config.
+    """Return `html` with every DATA array rebuilt from live config, and the
+    repo's head and renderer spliced in (see apply_template).
 
     Raises GuideError when the result would be vacuous: a guide missing one of
     the `const NAME = [` blocks (the substitution would silently match
@@ -666,7 +691,7 @@ def render_arrays(source: Path, html: str) -> tuple[str, list[str]]:
                 entry = f"{arr_name.lower()[:-1]} {_field_str(line, 'name') or '?'}"
                 if not any(t.startswith(entry + " ") for t in todos):
                     todos.append(f"{entry} (placeholder prose still in the guide)")
-    return html, todos
+    return apply_template(html), todos
 
 
 def generate_guide(
@@ -718,11 +743,11 @@ def generate_guide(
 
 
 def write_live(source: Path, guide: Path) -> list[str]:
-    """Rewrite the DATA arrays of the live guide in place. Returns the TODOs.
+    """Rewrite the generated parts of the live guide in place. Returns the TODOs.
 
     No anonymization: this is the owner's own file, and the published copy is
-    anonymized later by generate_guide(). Everything outside the arrays —
-    the prose header, SCENARIOS, the renderer — is left byte-for-byte.
+    anonymized later by generate_guide(). Everything outside the arrays, the
+    head and the renderer (the prose header, SCENARIOS) is left byte-for-byte.
     """
     if not guide.exists():
         raise GuideError(f"live guide not found: {guide}")
@@ -732,7 +757,7 @@ def write_live(source: Path, guide: Path) -> list[str]:
 
 
 def check_live(source: Path, guide: Path) -> tuple[int, list[str]]:
-    """Compare the live guide's arrays with what live config renders.
+    """Compare the live guide with what live config and the template render.
 
     Returns (exit code, report lines). 0 = the arrays are current and carry no
     owed prose; 1 = drift or owed prose (a finding); 2 = could not run. Never
@@ -762,6 +787,8 @@ def check_live(source: Path, guide: Path) -> tuple[int, list[str]]:
             (str(n) for n in now_by.keys() | want_by.keys() if now_by.get(n) != want_by.get(n)),
         )
         report.append(f"drift in {arr_name}: {', '.join(changed) or 'entry order'}")
+    if apply_template(current) != current:
+        report.append("drift in head or renderer (the source is scripts/workflow-guide/)")
     report.extend(f"owed prose: {t}" for t in todos)
     return (1 if report else 0), report
 
@@ -799,7 +826,7 @@ def main() -> int:
         except (GuideError, OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             log.error("could not run: %s", exc)
             return 2
-        log.info("rewrote the DATA arrays of %s", args.guide)
+        log.info("rewrote the generated parts of %s", args.guide)
     else:
         config = load_config(Path(__file__).resolve().parent / "anonymization.yaml")
         replacements = build_replacements(config["replacements"])

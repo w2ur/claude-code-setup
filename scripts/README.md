@@ -66,7 +66,7 @@ are generated in the live guide as well, un-anonymized, by the same script the
 sync uses for the published copy:
 
 ```bash
-# Rewrite the arrays of ~/Dev/workflow-guide.html in place from live config
+# Rewrite the generated parts of ~/Dev/workflow-guide.html in place
 ./scripts/generate_workflow_guide.py --live
 
 # Read-only: 0 = arrays current, 1 = drift or owed prose, 2 = could not run
@@ -75,7 +75,11 @@ sync uses for the published copy:
 
 Hand-written prose (`desc`, `when`, `args` and their `_en` siblings) is kept
 verbatim; `--check` keeps listing an entry whose prose is still a placeholder.
-SCENARIOS and the renderer are never generated.
+SCENARIOS is never generated. The page's `<head>` and renderer come from
+`scripts/workflow-guide/` and are spliced into both guides: edit them there, an
+edit made in a generated guide is overwritten. The renderer is hand-written
+`React.createElement` calls, so there is no build step and the browser downloads
+no compiler.
 
 These read `python scripts/sync.py` until 2026-08-17. That form was already
 broken on the machine this repo is synced from — there is no bare `python` on

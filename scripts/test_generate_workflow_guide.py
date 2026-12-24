@@ -22,6 +22,7 @@ from generate_workflow_guide import (
     _field_arr,
     _field_str,
     _preserved,
+    apply_template,
     build_agents,
     build_commands,
     build_hooks,
@@ -159,7 +160,8 @@ const SCENARIOS = [
   {{ id:"x", tool:"/code-review high" }}
 ];
 </script>
-<!-- renderer below, also untouched -->
+<!-- ======= RENDERER ======= -->
+<script>old renderer</script>
 </html>
 """
 
@@ -236,13 +238,17 @@ def test_check_reports_drift_before_a_write_and_none_right_after(tmp_path):
     assert check_live(src, guide) == (0, [])
 
 
-def test_write_live_touches_only_the_four_arrays_and_keeps_the_prose(tmp_path):
+def test_write_live_touches_only_the_generated_parts_and_keeps_the_prose(tmp_path):
     src, guide = _live_source(tmp_path), _live_guide(tmp_path)
     before = guide.read_text(encoding="utf-8")
     write_live(src, guide)
     after = guide.read_text(encoding="utf-8")
 
-    outside = lambda html: re.sub(r"const (COMMANDS|AGENTS|SKILLS|HOOKS|MODS) = \[\n.*?\n\];", "", html, flags=re.S)  # noqa: E731
+    def outside(html):
+        html = re.sub(r"const (COMMANDS|AGENTS|SKILLS|HOOKS|MODS) = \[\n.*?\n\];", "", html, flags=re.S)
+        html = re.sub(r"<head>.*?</head>", "", html, flags=re.S)
+        return html.split("<!-- ======= RENDERER")[0]
+
     assert outside(after) == outside(before)
     assert '"Diagnoses."' in after and '"Charter."' in after
     assert 'mode: "Blocking"' in after
@@ -421,3 +427,45 @@ def test_a_guide_older_than_mods_is_unknown_when_mods_exist(tmp_path):
     code, report = check_live(src, guide)
     assert code == 2
     assert "MODS" in report[0]
+
+
+# ── Head and renderer, spliced from scripts/workflow-guide/ ──────
+
+
+def test_template_replaces_the_compiler_with_the_repo_renderer_and_is_stable(tmp_path):
+    # Regression: the published guide shipped JSX plus a 386 KB compiler that
+    # every visitor downloaded and ran before anything was drawn.
+    old = (
+        '<html><head><script src="x/babel.min.js"></script></head>\n<body>\n'
+        '<script>const SCENARIOS = [];</script>\n'
+        '<!-- ======= RENDERER ======= -->\n<script type="text/babel">old</script>\n</body></html>\n'
+    )
+    new = apply_template(old)
+
+    assert "babel" not in new
+    assert 'rel="icon"' in new
+    assert "const SCENARIOS = [];" in new
+    assert "ReactDOM.render(h(App)" in new
+    assert apply_template(new) == new
+
+
+@pytest.mark.parametrize("html", ["<html><head></head></html>", "<!-- ======= RENDERER ======= -->"])
+def test_template_refuses_a_guide_it_cannot_splice(html):
+    with pytest.raises(GuideError):
+        apply_template(html)
+
+
+def test_check_reports_a_hand_edited_renderer(tmp_path):
+    src, guide = _live_source(tmp_path), _live_guide(tmp_path)
+    write_live(src, guide)
+    html = guide.read_text(encoding="utf-8")
+    guide.write_text(html.replace("function App()", "function App2()", 1), encoding="utf-8")
+
+    code, report = check_live(src, guide)
+    assert code == 1
+    assert report == ["drift in head or renderer (the source is scripts/workflow-guide/)"]
+
+
+def test_the_published_guide_carries_the_current_head_and_renderer():
+    published = (Path(__file__).resolve().parent.parent / "docs" / "workflow-guide.html").read_text(encoding="utf-8")
+    assert apply_template(published) == published
