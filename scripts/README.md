@@ -76,8 +76,10 @@ sync uses for the published copy:
 Hand-written prose (`desc`, `when`, `args` and their `_en` siblings) is kept
 verbatim; `--check` keeps listing an entry whose prose is still a placeholder.
 An entry whose source file matches `skip` in `anonymization.yaml` is left out
-of the published guide (the live guide keeps it). Hand-written prose elsewhere
-in the guide is not filtered.
+of the published guide (the live guide keeps it), and so is its name in the
+`skills` and `agents` lists of the entries that use it. A `SYNC-PRIVATE` region
+of a source is removed before anything is derived from it. Prose already in the
+live guide, `args` included, is not filtered: edit it there.
 
 SCENARIOS is never generated. The page's `<head>` and renderer come from
 `scripts/workflow-guide/` and are spliced into both guides: edit them there, an

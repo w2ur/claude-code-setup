@@ -935,7 +935,7 @@ def run_sync(
     # memory, while nothing has been written.
     if LIVE_GUIDE.exists():
         try:
-            render_arrays(source, LIVE_GUIDE.read_text(encoding="utf-8"))
+            render_arrays(source, LIVE_GUIDE.read_text(encoding="utf-8"), skip_patterns)
         except GuideError:
             pass  # generate_guide() leaves it as it is; reported as unknown at the end
         except Exception as exc:

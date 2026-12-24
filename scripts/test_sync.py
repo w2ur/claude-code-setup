@@ -1042,3 +1042,15 @@ def test_a_source_the_generator_cannot_use_exits_2(tmp_path, monkeypatch, mode, 
         live.write_text(html.replace("<!-- prose", f"<!-- {sync.REDACT_BEGIN} -->\n<!-- prose"), encoding="utf-8")
 
     assert _generate(source, monkeypatch, "--guide", str(guide.LIVE_GUIDE), mode) == 2
+
+
+def test_a_skipped_source_the_guide_cannot_parse_does_not_stop_the_sync(tmp_path, monkeypatch):
+    # The preflight rendered the guide without `skip`, so it failed on files
+    # that are never published.
+    source, repo = _guided_repo(tmp_path, monkeypatch)
+    (source / "commands" / "hush.md").write_text("---\na: b: c\n---\n", encoding="utf-8")
+    config = {"replacements": {}, "file_map": {"commands/*.md": "commands/"}, "audit_patterns": ["zz-unused"]}
+
+    sync.run_sync(source, {**config, "skip": ["commands/hush.md"]})
+
+    assert "hush" not in (repo / "docs" / "workflow-guide.html").read_text(encoding="utf-8")

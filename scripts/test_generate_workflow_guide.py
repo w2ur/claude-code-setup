@@ -567,3 +567,46 @@ def test_a_private_name_behind_an_escaped_bracket_is_not_published(tmp_path, mon
     assert "privapp" not in published
     assert "\\u003cmy-demo-app | other>" in published
     assert "\\u003cmy-demo-app | new>" in published
+
+
+def test_what_a_private_region_holds_is_never_derived(tmp_path, monkeypatch):
+    # Regression: frontmatter was parsed with its markers still in, so the
+    # value of a redacted line went into an array, where no marker follows it.
+    src, live = _live_source(tmp_path), _live_guide(tmp_path)
+    _write_command(
+        src, "block", "---\n# SYNC-PRIVATE:BEGIN\nargument-hint: '[hush-block]'\n# SYNC-PRIVATE:END\nmodel: opus\n---\n"
+    )
+    _write_command(src, "inline", "---\nargument-hint: '[aSYNC-PRIVATE:BEGIN|hush-inlineSYNC-PRIVATE:END]'\n---\n")
+    _write_mod(
+        src, "bar", "// SYNC-PRIVATE:BEGIN\non('command.run', { command: 'hush-mod' }, h)\n// SYNC-PRIVATE:END\n"
+    )
+
+    published = _publish(tmp_path, monkeypatch, src, live)
+    write_live(src, live)
+
+    assert "hush" not in published
+    # The live guide too: its prose is what the next publication preserves.
+    assert "hush" not in live.read_text(encoding="utf-8")
+    assert 'name: "/block", model: "opus"' in published
+    assert 'args: "[a]"' in published
+
+
+def test_a_published_entry_does_not_name_a_skipped_skill_or_agent(tmp_path, monkeypatch):
+    # Regression: a skipped source had no entry of its own, but the agent or
+    # command that uses it still listed its name.
+    src, live = _live_source(tmp_path), _live_guide(tmp_path)
+    (src / "agents" / "helper.md").write_text(
+        "---\nname: helper\nskills: [conv, hush-dir, hush-name, elsewhere]\n---\n", encoding="utf-8"
+    )
+    (src / "skills" / "hush-dir").mkdir()
+    (src / "skills" / "hush-dir" / "SKILL.md").write_text("---\nname: hush-name\n---\n", encoding="utf-8")
+    (src / "agents" / "hush-agent.md").write_text("---\nname: hush-agent\n---\n", encoding="utf-8")
+    _write_command(src, "audit", "---\nallowed-tools: Agent(docs-checker, hush-agent), Agent(hush-agent)\n---\n")
+    write_live(src, live)
+    assert live.read_text(encoding="utf-8").count("hush") > 4  # the owner's own guide lists everything
+
+    published = _publish(tmp_path, monkeypatch, src, live, skip=["skills/hush-dir/**", "agents/hush-agent.md"])
+
+    assert "hush" not in published
+    assert 'skills: ["conv", "elsewhere"]' in published
+    assert 'agents: ["docs-checker"]' in published

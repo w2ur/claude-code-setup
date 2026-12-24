@@ -72,10 +72,12 @@ from sync import (  # noqa: E402
     REDACT_BEGIN,
     REDACT_END,
     REPO_ROOT,
+    RedactionError,
     anonymize,
     build_replacements,
     load_config,
     read_hooks_config,
+    redact,
     should_skip,
 )
 
@@ -100,15 +102,25 @@ SESSION_MODEL = "session"
 # ── Frontmatter / JS helpers ────────────────────────────────────
 
 
+def read_redacted(path: Path, errors: str = "strict") -> str:
+    """A live source without its SYNC-PRIVATE regions.
+
+    Redacting before anything is derived is the only point where it works: a
+    value copied into an array has left its markers behind. The live guide
+    gets the same text, since the published copy preserves what it holds.
+    """
+    return redact(path.read_text(encoding="utf-8", errors=errors), origin=str(path))[0]
+
+
 def read_frontmatter(path: Path) -> dict:
     """Return the YAML frontmatter of a markdown file as a dict."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = read_redacted(path)
         m = re.match(r"^---\n(.*?)\n---", text, re.DOTALL)
         if not m:
             return {}
         data = yaml.safe_load(m.group(1)) or {}
-    except OSError:
+    except (OSError, RedactionError):
         raise  # already names the file
     except Exception as exc:
         # safe_load raises more than YAMLError: ValueError on an impossible
@@ -122,6 +134,20 @@ def read_frontmatter(path: Path) -> dict:
 def _published(source: Path, path: Path, skip) -> bool:
     """False for a source file that `skip` keeps out of the public repo."""
     return not should_skip(str(path.relative_to(source)), list(skip))
+
+
+def _hidden_names(source: Path, pattern: str, skip) -> set[str]:
+    """Names a published entry must not mention: those of the skipped sources.
+
+    Both spellings of each: the one on disk and the frontmatter's. A name that
+    a published source carries too is not hidden.
+    """
+    names: dict[bool, set[str]] = {True: set(), False: set()}
+    if skip:
+        for path in sorted(source.glob(pattern)):
+            on_disk = path.parent.name if path.name == "SKILL.md" else path.stem
+            names[_published(source, path, skip)] |= {on_disk, str(read_frontmatter(path).get("name") or on_disk)}
+    return names[False] - names[True]
 
 
 def js_str(value: str) -> str:
@@ -287,6 +313,7 @@ def build_commands(
 ) -> tuple[list[str], list[str]]:
     lines: list[str] = []
     todos: list[str] = []
+    hidden = _hidden_names(source, "agents/*.md", skip)
     live: dict[str, dict] = {}
     for f in sorted((source / "commands").glob("*.md")):
         if not _published(source, f, skip):
@@ -294,7 +321,8 @@ def build_commands(
         fm = read_frontmatter(f)
         name = "/" + f.stem
         allowed = str(fm.get("allowed-tools", "") or "")
-        agents = re.findall(r"Agent\(([^)]+)\)", allowed)
+        named = [a.strip() for group in re.findall(r"Agent\(([^)]+)\)", allowed) for a in group.split(",")]
+        agents = [a for a in named if a not in hidden]
         live[name] = {
             "arg_hint": _arg_hint(fm.get("argument-hint")),
             "agents": agents,
@@ -351,6 +379,7 @@ def build_agents(
 ) -> tuple[list[str], list[str]]:
     lines: list[str] = []
     todos: list[str] = []
+    hidden = _hidden_names(source, "skills/**/SKILL.md", skip)
     live: dict[str, dict] = {}
     for f in sorted((source / "agents").glob("*.md")):
         if not _published(source, f, skip):
@@ -360,7 +389,7 @@ def build_agents(
         live[name] = {
             "model": str(fm.get("model", "") or ""),
             "effort": str(fm.get("effort") or ""),
-            "skills": list(fm.get("skills") or []),
+            "skills": [s for s in fm.get("skills") or [] if str(s) not in hidden],
             "memory": bool(fm.get("memory")),
         }
 
@@ -494,7 +523,7 @@ def build_hooks(
             continue
         if name not in event_map:
             continue  # present on disk but not registered in settings.json
-        script = hook_sh.read_text(encoding="utf-8", errors="ignore")
+        script = read_redacted(hook_sh, errors="ignore")
         labels: list[str] = []
         for event_type, matcher in event_map[name]:
             # Refine a Bash matcher with the git sub-command the hook targets.
@@ -590,7 +619,7 @@ def build_mods(
         if not _published(source, manifest, skip):
             continue
         try:
-            data = json.loads(manifest.read_text(encoding="utf-8"))
+            data = json.loads(read_redacted(manifest))
         except (OSError, ValueError) as exc:
             raise GuideError(f"unreadable mod manifest {manifest}: {exc}") from exc
         name = data.get("name") if isinstance(data, dict) else None
@@ -599,7 +628,7 @@ def build_mods(
         commands: list[str] = []
         for module in _mod_modules(mod_dir):
             try:
-                text = module.read_text(encoding="utf-8", errors="ignore")
+                text = read_redacted(module, errors="ignore")
             except OSError as exc:
                 raise GuideError(f"unreadable mod module {module}: {exc}") from exc
             for cmd in _MOD_COMMAND.findall(text):
