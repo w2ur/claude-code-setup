@@ -894,7 +894,7 @@ def run_sync(
         try:
             render_arrays(source, LIVE_GUIDE.read_text(encoding="utf-8"))
         except GuideError:
-            pass  # generate_guide() skips the guide and leaves it as it is
+            pass  # generate_guide() leaves it as it is; reported as unknown at the end
         except Exception as exc:
             # Deliberately every type: a wrong-typed value (`skills: 5`) raises
             # whatever the builder happens to hit, and all of it means "could
@@ -1060,6 +1060,10 @@ def run_sync(
 
     if dry_run and pending_warnings:
         raise AuditError(f"{len(pending_warnings)} audit hit(s) in the would-be output")
+
+    if guide_stale is None:
+        rest = "nothing was written" if dry_run else "everything else was synced"
+        raise ConfigError(f"the workflow guide is unknown: it could not be generated (see above); {rest}")
 
 
 def run_audit_only(config: dict) -> None:

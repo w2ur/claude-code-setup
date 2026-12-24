@@ -166,7 +166,7 @@ def test_generate_guide_leaves_the_published_guide_alone(tmp_path, monkeypatch, 
     source = _write_settings(tmp_path, body)
     todos, stale = guide.generate_guide(source, [], None, dry_run=False, skip=[])
 
-    assert (todos, stale) == ([], False)
+    assert (todos, stale) == ([], None)
     assert dest.read_text(encoding="utf-8") == "PUBLISHED"
 
 
@@ -377,6 +377,7 @@ def _repo(tmp_path, monkeypatch):
     monkeypatch.setattr(sync, "CLAUDE_SCRIPTS_README_DEST", repo / "claude-scripts" / "README.md")
     monkeypatch.setattr(guide, "REPO_ROOT", repo)
     monkeypatch.setattr(guide, "DEST_GUIDE", repo / "docs" / "workflow-guide.html")
+    monkeypatch.setattr(guide, "LIVE_GUIDE", tmp_path / "no-live-guide.html")
     return source, repo
 
 
@@ -936,3 +937,33 @@ def test_redact_tidies_only_where_it_removed_something(line, expected):
     # indentation included, so a nested bullet became a top-level one.
     source = line.replace("<b>", sync.REDACT_BEGIN).replace("<e>", sync.REDACT_END)
     assert redact(source)[0] == expected
+
+
+def _unspliceable(tmp_path, monkeypatch):
+    """A guided repo whose live guide lost its renderer marker."""
+    source, repo = _guided_repo(tmp_path, monkeypatch)
+    live = guide.LIVE_GUIDE
+    live.write_text(live.read_text(encoding="utf-8").replace("<!-- ======= RENDERER", "<!-- gone"), encoding="utf-8")
+    return source, repo
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_run_sync_reports_an_unspliceable_guide_as_unknown(tmp_path, monkeypatch, dry_run):
+    # Regression: the guide was skipped with a warning and the sync ended as a
+    # success, and a dry run counted it as current.
+    source, repo = _unspliceable(tmp_path, monkeypatch)
+    (source / "commands" / "clean.md").write_text("fine\n", encoding="utf-8")
+
+    with pytest.raises(sync.ConfigError, match="workflow guide"):
+        _sync(source, repo, dry_run=dry_run)
+
+    assert (repo / "commands" / "clean.md").exists() is not dry_run
+    assert not (repo / "docs" / "workflow-guide.html").exists()
+
+
+def test_generator_exits_2_when_the_guide_cannot_be_spliced(tmp_path, monkeypatch):
+    source, _repo_dir = _unspliceable(tmp_path, monkeypatch)
+    monkeypatch.setattr(guide, "load_config", lambda _path: {"replacements": {}})
+    monkeypatch.setattr("sys.argv", ["generate_workflow_guide.py", "--source", str(source)])
+
+    assert guide.main() == 2

@@ -731,12 +731,13 @@ def render_arrays(source: Path, html: str, skip=()) -> tuple[str, list[str]]:
 
 def generate_guide(
     source: Path, replacements, patterns, dry_run: bool, *, skip
-) -> tuple[list[str], bool]:
+) -> tuple[list[str], bool | None]:
     """Rewrite docs/workflow-guide.html DATA arrays from live config.
 
     Returns (TODO notes for genuinely new entries, whether the destination is
     stale). The staleness flag is only meaningful under --dry-run; callers fold
     it into a single reported count so there is one staleness signal, not two.
+    None means the guide could not be generated: unknown, never up to date.
     """
     if not LIVE_GUIDE.exists():
         log.warning("Workflow guide source not found: %s (skipping)", LIVE_GUIDE)
@@ -749,7 +750,7 @@ def generate_guide(
         html, all_todos = render_arrays(source, LIVE_GUIDE.read_text(encoding="utf-8"), skip)
     except GuideError as exc:
         log.warning("Skipping %s (%s; existing guide left untouched)", DEST_GUIDE.relative_to(REPO_ROOT), exc)
-        return [], False
+        return [], None
 
     anonymized, _count = anonymize(html, replacements, patterns, origin=str(LIVE_GUIDE))
 
@@ -866,9 +867,11 @@ def main() -> int:
         config = load_config(Path(__file__).resolve().parent / "anonymization.yaml")
         replacements = build_replacements(config["replacements"])
         patterns = config.get("patterns")
-        todos, _stale = generate_guide(
+        todos, stale = generate_guide(
             args.source, replacements, patterns, args.dry_run, skip=config.get("skip") or []
         )
+        if stale is None:
+            return 2
     if todos:
         log.info("Entries needing hand-written prose:")
         for t in todos:
