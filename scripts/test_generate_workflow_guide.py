@@ -20,7 +20,9 @@ import pytest
 import generate_workflow_guide as guide_module
 from generate_workflow_guide import (
     GuideError,
+    _args_with_drift_check,
     _field_arr,
+    js_str,
     _field_str,
     _preserved,
     apply_template,
@@ -523,3 +525,18 @@ def test_a_private_marker_inside_a_generated_array_is_refused(tmp_path, marker):
 
     assert code == 2
     assert "SYNC-PRIVATE" in report[0] and "COMMANDS" in report[0]
+
+
+def test_js_str_cannot_end_the_script_or_break_the_line():
+    # Regression: a description holding </script> closed the data script, and a
+    # newline made an unterminated string literal.
+    out = js_str('a </script> b\nc\r')
+    assert "<" not in out and "\n" not in out and "\r" not in out
+    assert json.loads(out) == 'a </script> b\nc\r'
+
+
+def test_an_argument_hint_stored_with_a_literal_angle_bracket_is_not_drift():
+    # The live guide holds hints written before < was escaped.
+    todos: list[str] = []
+    _args_with_drift_check('  { name: "/x", args: "<path>", args_en: "<path>" },', "<path>", "command /x", todos)
+    assert todos == []

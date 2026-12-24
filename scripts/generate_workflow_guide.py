@@ -125,8 +125,10 @@ def _published(source: Path, path: Path, skip) -> bool:
 
 
 def js_str(value: str) -> str:
-    """Encode a Python string as a JS double-quoted literal."""
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    """Encode a Python string as a JS double-quoted literal, safe inside <script>."""
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    escaped = escaped.replace("<", "\\u003c").replace("\n", "\\n").replace("\r", "\\r")
+    return '"' + escaped + '"'
 
 
 def js_arr(items: list[str]) -> str:
@@ -273,7 +275,8 @@ def _args_with_drift_check(prev: str, arg_hint: str, entry: str, todos: list[str
         # _field_str returns the raw contents WITHOUT the surrounding quotes,
         # so compare in that shape. Comparing against js_str()'s quoted literal
         # never matched and flagged every command with an argument-hint.
-        stored = {_field_str(prev, "args"), _field_str(prev, "args_en")}
+        # Prose stored by hand, or before js_str escaped <, holds it literally.
+        stored = {(_field_str(prev, key) or "").replace("<", "\\u003c") for key in ("args", "args_en")}
         if js_str(arg_hint)[1:-1] not in stored:
             todos.append(f"{entry} (argument-hint is now {arg_hint!r} — args/args_en still show the old set)")
     return args_val, args_en_val
