@@ -668,11 +668,15 @@ def apply_template(html: str) -> str:
     """Return `html` with the repo's <head> and renderer spliced in.
 
     Everything from the renderer marker to the end of the file is replaced. A
-    guide without a head or a marker raises GuideError: leaving it as it is
+    guide without a head, or without exactly one marker, raises GuideError: leaving it as it is
     would look like an up-to-date page while running someone else's renderer.
     """
-    if not HEAD_RE.search(html) or RENDERER_MARKER not in html:
-        raise GuideError(f"the guide has no <head> or no `{RENDERER_MARKER}` marker")
+    if not HEAD_RE.search(html):
+        raise GuideError("the guide has no <head>")
+    # Exactly once: with two, everything after the first would be thrown away.
+    markers = html.count(RENDERER_MARKER)
+    if markers != 1:
+        raise GuideError(f"the guide has {markers} `{RENDERER_MARKER}` markers, not exactly one")
     head = (TEMPLATE_DIR / "head.html").read_text(encoding="utf-8").rstrip("\n")
     renderer = (TEMPLATE_DIR / "renderer.js").read_text(encoding="utf-8")
     html = HEAD_RE.sub(lambda _m: head, html, count=1)

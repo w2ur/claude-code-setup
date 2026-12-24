@@ -499,3 +499,13 @@ def test_the_published_guide_drops_every_entry_the_sync_skips(tmp_path, monkeypa
         assert private not in published
     for public in ('name: "/audit"', 'name: "troubleshooter"', 'name: "conv"', 'name: "secret-scan"'):
         assert public in published
+
+
+def test_template_refuses_a_guide_with_two_renderer_markers():
+    # Regression: everything after the first marker was thrown away, data and all.
+    html = (
+        "<html><head></head>\n<!-- ======= RENDERER ======= -->\n<script>const SCENARIOS = [];</script>\n"
+        "<!-- ======= RENDERER ======= -->\n</html>\n"
+    )
+    with pytest.raises(GuideError, match="2"):
+        apply_template(html)
