@@ -378,6 +378,9 @@ def _repo(tmp_path, monkeypatch):
     monkeypatch.setattr(guide, "REPO_ROOT", repo)
     monkeypatch.setattr(guide, "DEST_GUIDE", repo / "docs" / "workflow-guide.html")
     monkeypatch.setattr(guide, "LIVE_GUIDE", tmp_path / "no-live-guide.html")
+    # A missing live guide is an unknown and ends the run on exit 2. These
+    # fixtures are about the copy loop; _guided_repo() puts the real one back.
+    monkeypatch.setattr(guide, "generate_guide", lambda *_a, **_kw: ([], False))
     return source, repo
 
 
@@ -754,7 +757,9 @@ def test_sync_carries_the_executable_bit(tmp_path, monkeypatch, caplog):
 
 def _guided_repo(tmp_path, monkeypatch):
     """_repo, with a live source and live guide complete enough to render."""
+    generate_guide = guide.generate_guide
     _unused, repo = _repo(tmp_path, monkeypatch)
+    monkeypatch.setattr(guide, "generate_guide", generate_guide)
     source = _live_source(tmp_path)
     monkeypatch.setattr(guide, "LIVE_GUIDE", _live_guide(tmp_path))
     return source, repo
@@ -991,3 +996,24 @@ def test_the_audit_reads_an_escaped_letter():
 def test_anonymize_leaves_escapes_and_private_use_glyphs_as_they_were():
     text = 'a \\u003c \\n \\\\n \\u00e9 \\x41 C:\\new \U0010f000 \U0010f001'
     assert anonymize(text, [], NAME_RULE) == (text, 0)
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_a_missing_live_guide_is_unknown(tmp_path, monkeypatch, dry_run):
+    # Regression: it was read as "nothing to do", and both the sync and the
+    # generator ended on exit 0 with the published guide left stale.
+    source, repo = _guided_repo(tmp_path, monkeypatch)
+    guide.LIVE_GUIDE.unlink()
+    (source / "commands" / "clean.md").write_text("fine\n", encoding="utf-8")
+
+    with pytest.raises(sync.ConfigError, match="workflow guide"):
+        _sync(source, repo, dry_run=dry_run)
+    assert (repo / "commands" / "clean.md").exists() is not dry_run
+    assert _generate(source, monkeypatch, "--dry-run") == 2
+
+
+def _generate(source, monkeypatch, *argv) -> int:
+    """Exit code of the generator run on its own."""
+    monkeypatch.setattr(guide, "load_config", lambda _path: {"replacements": {}})
+    monkeypatch.setattr("sys.argv", ["generate_workflow_guide.py", "--source", str(source), *argv])
+    return guide.main()

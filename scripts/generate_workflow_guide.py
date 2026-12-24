@@ -752,8 +752,8 @@ def generate_guide(
     None means the guide could not be generated: unknown, never up to date.
     """
     if not LIVE_GUIDE.exists():
-        log.warning("Workflow guide source not found: %s (skipping)", LIVE_GUIDE)
-        return [], False
+        log.warning("Skipping %s (live guide not found: %s)", DEST_GUIDE.relative_to(REPO_ROOT), LIVE_GUIDE)
+        return [], None
 
     # A guide rebuilt from a missing/empty/malformed settings.json would render
     # "0 hooks" and drop every HOOKS entry without warning, while README.md

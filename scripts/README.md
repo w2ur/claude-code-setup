@@ -188,10 +188,14 @@ show them in full.
    incomplete config (a required key left null, a regex that does not compile), an
    empty or missing `audit_patterns` (no gate to run), a source file that cannot
    be read as UTF-8, command, agent or skill frontmatter the workflow guide
-   cannot parse, or no file matching `file_map`. A `settings.json` that is not
-   valid JSON or has no hooks, and a mod manifest that is not valid JSON or has
-   no name, are not exit 2: the files derived from them are skipped with a
-   warning and the run goes on.
+   cannot parse, or no file matching `file_map`. In all of these nothing was
+   written. **The workflow guide is the exception**: when it alone cannot be
+   generated (no live guide at `~/Dev/workflow-guide.html`, no `<head>`, not
+   exactly one renderer marker, a private-region marker inside an array, a
+   `settings.json` that is not valid JSON or has no hooks, a mod manifest that is
+   not valid JSON or has no name), everything else is synced, the published guide
+   is left as it was, and the run still ends on exit 2: the guide is unknown.
+   A clone that keeps no live guide therefore always ends that way.
    `--allow-audit-warnings` logs the hits and carries on — only for a hit you
    have read and judged a false positive
 9. Prints a summary and `git diff --stat` — you review and commit manually
