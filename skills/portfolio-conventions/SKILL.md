@@ -86,6 +86,11 @@ facts_en: "51 biases, 510 prevention strategies, 131 references checked against 
 2. Public but not actively promoted
 3. Private (portfolio description only, no access link)
 
+## Deploying and retiring
+
+- An idea with no real users (public, work or family) does not become a deployed app: it becomes a récit or a tool on the hub, stays private, or is not built.
+- To retire a deployed project: redirect its old address (301) to a page that still exists, export its data, take the hosting down, then archive the repo. Keep its DNS record, pointing at the redirect, so old links still land somewhere. Never leave a record pointing at a deleted project: anyone can recreate that name on the host and serve their content on the domain.
+
 ## Infrastructure
 
 - Databases: Neon PostgreSQL (per-project isolation), Cloudflare D1 (lightweight)

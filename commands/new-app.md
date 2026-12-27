@@ -135,8 +135,4 @@ After scaffolding:
 ### Next steps:
 1. Deploy when the app has enough content
 2. If it wasn't given a hub tile yet and should get one later, add an entry to `~/Dev/{portfolio-site}/src/data/editorial.ts`
-
-### Documents to update:
-- Inventaire: add $0 entry
-- Pipeline: update if this was a pipeline item
 ```

@@ -14,7 +14,7 @@
 #   dev-scanner.sh [path] [--json]
 #
 # Deliberately dropped vs. the original agent (judgment calls, not rules):
-#   - Cross-checking against ~/Dev/{portfolio-site}/strategy/inventaire.md
+#   - Cross-checking against a hand-kept portfolio inventory
 #     (name alignment / orphan / missing-app detection) — requires matching
 #     folder names to "official" portfolio names via free-text inference.
 #   - GitHub API cross-checks (gh repo view / gh repo list) — deterministic

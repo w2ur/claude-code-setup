@@ -140,9 +140,9 @@ If any MEMORY.md exceeds 200 lines:
 3. Move detailed content to topic files (e.g., `tailwind-patterns.md`)
 4. Keep the top-level MEMORY.md under 200 lines with summaries and cross-references
 
-## Step 4 — Workflow Guide & Strategic Docs Staleness Check
+## Step 4 — Workflow Guide Staleness Check
 
-Check if the workflow guide and strategic docs are stale relative to the actual Claude Code config.
+Check if the workflow guide and the public setup repo are stale relative to the actual Claude Code config.
 
 **Workflow guide:** its COMMANDS / AGENTS / SKILLS / HOOKS / MODS arrays are generated from live config, and its head and renderer from the repo, so ask the generator rather than grepping the HTML:
 
@@ -157,16 +157,6 @@ It is read-only. Bind to the exit code, never to silence:
 - `2` — could not run (guide missing, an array block missing, no `<head>` or not exactly one renderer marker, a SYNC-PRIVATE marker inside an array, a source that cannot be parsed, unusable `settings.json`, an empty live directory). Report it as **unknown**, never as current.
 
 SCENARIOS and the prose around the arrays are hand-written and outside this check. If a command, agent, skill, hook or mod was retired, grep the SCENARIOS array for its name yourself.
-
-**Strategic docs:**
-
-There is no automated count check here. The charte is expected to state a stale
-command/agent count in its dated history lines — that is prose recording what was
-true on a given date, not a claim about today (see the global rule against hand-typed
-counts). Read `~/Dev/{portfolio-site}/strategy/charte-coherence.md` yourself if
-you suspect drift, and flag it to the owner in prose; don't script a comparison
-against a "current count" line, since the doc carries more than one count on
-purpose.
 
 **claude-code-setup repo:**
 **Do NOT compare live and repo file hashes.** The repo copy is deliberately anonymized by `sync.py` (personal paths, usernames and app names are rewritten), so its bytes can never equal the live bytes. A hash comparison reports "stale" on every run, for ever, and is therefore no signal at all.
@@ -189,7 +179,7 @@ If claude-code-setup is stale, delegate to the `/sync-setup` command rather than
 
 `--dry-run` above is exempt from the hand-edit guard, so this step always reads its counts cleanly. But a hand-edited destination shows up here as `would update`, and the `/sync-setup` you delegate to will then **exit 2 rather than overwrite it**. That is the guard working, not a failure: report the named files and stop. The fix is to move the change into `~/.claude/`, never `--allow-dirty`.
 
-Report any staleness found for workflow guide and strategic docs. Do NOT fix those — just flag them for the owner.
+Report any staleness found for the workflow guide. Do NOT fix it — just flag it for the owner.
 
 ## Report
 
@@ -220,7 +210,6 @@ Report any staleness found for workflow guide and strategic docs. Do NOT fix tho
 
 ### Staleness
 - Workflow guide: [OK (--check exit 0) / drift or owed prose (exit 1, its lines) / unknown (exit 2)]
-- Charte de cohérence: [OK / possible drift — what you read and why it looks stale (never a count comparison)]
 - claude-code-setup repo: [OK / stale — synced and committed locally (push on your go)]
 - Action needed: [list or "all up to date"]
 ```

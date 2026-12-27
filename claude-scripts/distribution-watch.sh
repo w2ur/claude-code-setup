@@ -4,8 +4,7 @@
 #
 # WHY THIS IS NOT A CANDIDATE GENERATOR. The obvious version of this script
 # proposes "what should I post next". That solves a problem the portfolio does
-# not have: on 2026-08-08 the launch journal in
-# {portfolio-site}/strategy/strategie-visibilite.md already held FIVE
+# not have: on 2026-08-08 the launch journal kept at the time already held FIVE
 # decided-but-unexecuted launches from a single day in August, all still
 # "à poster". The owner has since stated plainly that the social channels will
 # never happen. Generating more candidates would only lengthen a list nobody
