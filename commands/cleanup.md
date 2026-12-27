@@ -19,7 +19,8 @@ Run housekeeping tasks across the development environment.
 
 Run the deterministic disk-hygiene sweep. It is the source of truth for all
 retention numbers (AUTO tier days/keep-counts, CONFIRM tier rules) — do not
-restate those numbers here, they will drift out of sync with the script.
+restate those numbers here, they will drift out of sync with the script. The
+same sweep also runs unattended every week (`scripts/cleanup-cron.sh`).
 
 1. Show the owner every action the sweep would take:
    ```bash
@@ -29,7 +30,9 @@ restate those numbers here, they will drift out of sync with the script.
 
 2. Apply the AUTO tier without asking (it never touches anything outside
    the retention rules encoded in the script, and plans are archived, never
-   deleted):
+   deleted). It also empties the `tmp/` of finished jobs and idle
+   `state/*/scratch`, except what holds a git repository or is in use, and
+   cleans the package caches through their own tools:
    ```bash
    ~/.claude/scripts/disk-hygiene.sh apply
    ```
@@ -51,6 +54,10 @@ restate those numbers here, they will drift out of sync with the script.
 4. Any `REPORT`-verb lines are owner actions, surfaced verbatim with the
    script's reason field — for a marketplace with no enabled plugin, the
    `run: claude plugin marketplace remove <name> (then delete)` instruction.
+   An entry kept because it holds a git repository, a worktree folder under
+   `state/` and a large `/private/tmp` entry are `REPORT` lines too: relay them,
+   never delete them in this step. A `sweep SKIPPED` line means nothing was
+   checked there: say so, it is not a clean result.
    The `# job-logs` comment lines naming logs no plist writes are surfaced
    too; the script never touches those files, and neither does this
    command. Do NOT run `claude plugin marketplace remove` yourself —
@@ -98,9 +105,7 @@ Report a summary:
 
 | Plugin | Agents | SessionStart Hook | Writes to Project |
 |--------|--------|-------------------|-------------------|
-| superpowers | code-reviewer, ... | Yes | Yes (plans) |
-| pr-review-toolkit | 5 reviewers | No | No |
-| ... | ... | ... | ... |
+| <plugin> | <agents it registers, or none> | <Yes/No> | <No, or Yes: what it writes> |
 
 Total context cost at startup: ~X lines injected by SessionStart hooks
 ```
@@ -139,7 +144,7 @@ If any MEMORY.md exceeds 200 lines:
 
 Check if the workflow guide and strategic docs are stale relative to the actual Claude Code config.
 
-**Workflow guide:** its COMMANDS / AGENTS / SKILLS / HOOKS arrays are generated from live config, so ask the generator rather than grepping the HTML:
+**Workflow guide:** its COMMANDS / AGENTS / SKILLS / HOOKS / MODS arrays are generated from live config, and its head and renderer from the repo, so ask the generator rather than grepping the HTML:
 
 ```bash
 g=~/Dev/claude-code-setup/scripts/generate_workflow_guide.py
@@ -147,11 +152,11 @@ if [ -x "$g" ]; then "$g" --check; echo "exit=$?"; else echo "exit=2 (no generat
 ```
 
 It is read-only. Bind to the exit code, never to silence:
-- `0` — the four arrays match live config and no entry owes prose.
-- `1` — a finding: report its `drift in <ARRAY>: <entries>` and `owed prose: …` lines verbatim. The fix is `--live` (rewrites the arrays in place) followed by writing the owed `desc`/`desc_en`/`when`/`when_en` prose in `~/Dev/workflow-guide.html`.
-- `2` — could not run (guide missing, an array block missing, unusable `settings.json`, an empty live directory). Report it as **unknown**, never as current.
+- `0` — the arrays match live config, the head and renderer match the repo's, and no entry owes prose.
+- `1` — a finding: report its lines verbatim (`drift in <ARRAY>: <entries>`, `drift in head or renderer (the source is scripts/workflow-guide/)`, `owed prose: …`). The fix is `--live` (rewrites the arrays, head and renderer in place) followed by writing the owed `desc`/`desc_en`/`when`/`when_en` prose in `~/Dev/workflow-guide.html`. For head or renderer drift, first check the live guide for a hand edit worth keeping: `--live` overwrites it, and it belongs in `~/Dev/claude-code-setup/scripts/workflow-guide/`.
+- `2` — could not run (guide missing, an array block missing, no `<head>` or not exactly one renderer marker, a SYNC-PRIVATE marker inside an array, a source that cannot be parsed, unusable `settings.json`, an empty live directory). Report it as **unknown**, never as current.
 
-SCENARIOS and the prose around the arrays are hand-written and outside this check. If a command, agent or skill was retired, grep the SCENARIOS array for its name yourself.
+SCENARIOS and the prose around the arrays are hand-written and outside this check. If a command, agent, skill, hook or mod was retired, grep the SCENARIOS array for its name yourself.
 
 **Strategic docs:**
 

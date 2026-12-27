@@ -2,7 +2,8 @@
 # vigie: notifie-sa-sortie-1 (its exit 1 sends its own notification; vigie keeps it out of the band)
 # setup-watch.sh — weekly PROPOSAL about the health of the Claude Code setup:
 # login expiry, Claude Code CHANGELOG versions not yet reviewed, scheduled jobs
-# failing since a dated first sighting. No model call anywhere.
+# failing since a dated first sighting, backups whose last success is too old.
+# No model call anywhere.
 #
 # It proposes and never applies. It writes $ETAT/proposition-<date>.md in the
 # portrait sheet shape and pushes counts. The owner reads the sheet in a session.
@@ -19,6 +20,15 @@
 #     the limit is a hung call, not a slow one.
 #   MAX_VERSIONS_LISTEES — what one sitting can judge; beyond it one summary item
 #     names the remainder count, and the excerpt file still holds everything.
+#   SEUIL_SAUVEGARDE_JOURS — whole days since the last successful backup. The
+#     sheet is read on Thursday, before that evening's backups end: a weekend away
+#     never reaches the threshold, four evenings missed in a row do. A failure that
+#     starts later in the week waits for the next sheet, hence no larger value.
+#   SEUIL_ILLISIBLES — unread elements from which an incomplete Kopia snapshot is a
+#     finding and not information: twice the most seen on a normal night here (5
+#     over the first month). One element may be a whole folder.
+#   MARGE_FUTUR_S — a backup dated ahead of the clock by less is recent.
+#   ICLOUD_EN_COURS_S — a running iCloud copy writes a line at least every hour.
 #
 # The CHANGELOG is read from the repository file, not the RSS feed (the RSS omits
 # every "Fixed" line). Versions are skipped upstream, so the reviewed-up-to marker
@@ -26,7 +36,8 @@
 # not in the body makes the section unknown. Only --traite moves the marker.
 #
 # Exit codes follow the portfolio convention: 0 healthy (news alone is 0), 1 a
-# finding (login under the threshold or logged out, a failing job), 2 could not
+# finding (login under the threshold or logged out, a failing job, a backup too
+# old), 2 could not
 # run = unknown. Any section unknown makes the run 2; the other sections still
 # run and report. Every run ends with one timestamped summary line on stdout, so
 # the log's age is a liveness signal.
@@ -48,7 +59,14 @@
 # exit 1 is not a failure: com.example.portrait (1 = a proposal was written) and
 # com.example.setup-watch itself (its exit 1 restates findings already listed).
 #
-# Test overrides: SETUP_WATCH_ETAT, SETUP_WATCH_CLAUDE, SETUP_WATCH_INVENTAIRE,
+# Backups are judged on the AGE of the last copy, never on the last exit code: away
+# from home a run exits 1 and that is accepted. What a copy left out is its own line. Their agents (local.*) belong
+# to mac-setup and stay outside jobs-inventory's com.example.* on purpose, since it
+# reports exit codes. Success is read in the programs' own local logs (no network,
+# no password); a log that cannot be read or recognised is unknown.
+#
+# Test overrides: SETUP_WATCH_KOPIA_LOGS, SETUP_WATCH_KOPIA_SOURCE,
+# SETUP_WATCH_ICLOUD_LOG, SETUP_WATCH_ETAT, SETUP_WATCH_CLAUDE, SETUP_WATCH_INVENTAIRE,
 # NOTIFIER_BIN (the standard notifier override, read by push-text.sh),
 # SETUP_WATCH_CHANGELOG_URL (a file:// URL in tests), SETUP_WATCH_NOW (epoch
 # seconds), SETUP_WATCH_DELAI_AUTH_S.
@@ -65,6 +83,10 @@ SEUIL_CONNEXION_JOURS=14
 DELAI_AUTH_S="${SETUP_WATCH_DELAI_AUTH_S:-30}"
 DELAI_HTTP_S=30
 MAX_VERSIONS_LISTEES=7
+SEUIL_SAUVEGARDE_JOURS=4
+SEUIL_ILLISIBLES=10
+MARGE_FUTUR_S=3600
+ICLOUD_EN_COURS_S=7200
 # Exit 1 means "a proposal was written" for the portrait job and "the findings this
 # run lists" for this one: counting either would make every finding re-report
 # itself the next week.
@@ -76,11 +98,15 @@ ETAT="${SETUP_WATCH_ETAT:-/Users/{username}/.claude/state/setup-watch}"
 CLAUDE="${SETUP_WATCH_CLAUDE:-claude}"
 INVENTAIRE="${SETUP_WATCH_INVENTAIRE:-/Users/{username}/.claude/scripts/jobs-inventory.sh}"
 URL_CHANGELOG="${SETUP_WATCH_CHANGELOG_URL:-https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md}"
+KOPIA_LOGS="${SETUP_WATCH_KOPIA_LOGS:-/Users/{username}/Library/Logs/kopia/cli-logs}"
+KOPIA_SOURCE="${SETUP_WATCH_KOPIA_SOURCE:-$HOME}"
+ICLOUD_LOG="${SETUP_WATCH_ICLOUD_LOG:-/Users/{username}/Library/Logs/icloud-drive-backup.log}"
 MARQUEUR="$ETAT/revu-jusqua"
 NOW="${SETUP_WATCH_NOW:-$(date +%s)}"
 
 n_versions=0
 n_echecs=0
+n_sauvegardes=0
 jours_connexion=""
 
 # --traite <YYYY-MM-DD> [<x.y.z>]: retire a pending sheet. The one place the
@@ -329,6 +355,163 @@ section_echecs() {
   if [ "$n" -gt 0 ]; then sec_etat echecs constat; else sec_etat echecs ok; fi
 }
 
+# epoch_local <"YYYY-MM-DD HH:MM:SS...">: epoch seconds, or a failure.
+epoch_local() { date -j -f '%Y-%m-%d %H:%M:%S' "${1:0:19}" +%s 2> /dev/null; }
+
+# juger_sauvegarde <name> <epoch of the last copy, or empty> <doubt> <source>
+# <epoch of the oldest kept run>: one item at most. A recent copy is healthy
+# whatever followed it. Otherwise a doubt (something newer that could not be read,
+# or logs too young to say "never") makes the answer unknown, since the missing
+# copy may be there; without one it is a finding.
+juger_sauvegarde() {
+  local nom="$1" ts="$2" doute="$3" src="$4" ancien="$5" age
+  if [ -n "$ts" ]; then
+    # Up to MARGE_FUTUR_S ahead is a run that ended after $NOW was read, or a clock change.
+    if [ "$ts" -gt "$((NOW + MARGE_FUTUR_S))" ]; then item '?' "$nom : date dans le futur" "$src"; return 0; fi
+    age=$(((NOW - ts) / 86400))
+    [ "$age" -ge "$SEUIL_SAUVEGARDE_JOURS" ] || return 0
+  elif [ -z "$doute" ] && [ "$(((NOW - ancien) / 86400))" -lt "$SEUIL_SAUVEGARDE_JOURS" ]; then
+    doute="aucune réussite, mais les journaux ne remontent pas à $SEUIL_SAUVEGARDE_JOURS j"
+  fi
+  if [ -n "$doute" ]; then
+    item '?' "$nom : $doute" "$src"
+  elif [ -n "$ts" ]; then
+    item '!' "$nom : dernière réussite le $(date -r "$ts" +%Y-%m-%d) ($age j)" "$src"
+  else
+    item '!' "$nom : aucune réussite dans les journaux conservés" "$src"
+  fi
+}
+
+# Kopia writes one log per run (kopia-<UTC start>-<pid>-snapshot-create.<part>.log)
+# with dated lines. Newest run first, stop at the first "Created snapshot" of the
+# home folder: that dates the last copy, even when Kopia could not read some files
+# and exits 1. What it could not read is a separate line, counted on the uploader's
+# own error lines: the total ("Found N fatal error(s)") comes only after
+# maintenance, sometimes hours later. When both exist the larger one is kept. A run with neither a
+# snapshot nor an ERROR line has no verdict: in progress if it started within a
+# day, else a doubt.
+sauvegarde_kopia() {
+  local nom="sauvegarde du Mac (Kopia)" src="kopia-snapshot" runs run debut="" age ancien="" ts="" sans=0 vus=0 doute=""
+  local autre cree lus trouves erreur illisibles=0 op=i
+  runs="$(ls "$KOPIA_LOGS" 2> /dev/null | sed -nE 's/^(kopia-[0-9]{8}-[0-9]{6}-[0-9]+-snapshot-create)\.[0-9]+\.log$/\1/p' | sort -ru)" || runs=""
+  for run in $runs; do
+    # One line: other folder (0/1), snapshot date, unread, "Found N", ERROR (0/1).
+    if ! LC_ALL=C awk -v src=":$KOPIA_SOURCE ..." '
+        $1 !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T/ { next }
+        $3 == "uploader" && $4 == "snapshotted" && /"error":"/ { n++ }
+        $2 == "INFO" && $4 == "Snapshotting" && !index($0, src) { autre = 1 }
+        $2 == "INFO" && $4 == "Created" && $5 == "snapshot" { cree = $1 }
+        $2 == "ERROR" { e = 1; if ($4 == "Found" && $6 == "fatal") f = $5 }
+        END { print autre + 0, (cree == "" ? "-" : cree), n + 0, f + 0, e + 0 }
+      ' "$KOPIA_LOGS/$run".*.log > "$TMP/run" 2> /dev/null; then
+      vus=1; sans=$((sans + 1)); continue
+    fi
+    read -r autre cree lus trouves erreur < "$TMP/run"
+    # A snapshot of another folder is not this backup.
+    [ "$autre" -eq 0 ] || continue
+    vus=1
+    debut="${run#kopia-}"
+    debut="$(date -j -u -f %Y%m%d-%H%M%S "${debut:0:15}" +%s 2> /dev/null)" || { sans=$((sans + 1)); continue; }
+    ancien="$debut"
+    if [ "$cree" != - ]; then
+      ts="$(date -j -u -f %Y-%m-%dT%H:%M:%S "${cree%%.*}" +%s 2> /dev/null)" || ts=""
+      [ -n "$ts" ] || { sans=$((sans + 1)); continue; }
+      illisibles="$lus"
+      [ "$illisibles" -ge "$trouves" ] || illisibles="$trouves"
+      break
+    fi
+    if [ "$erreur" -eq 0 ]; then
+      age=$((NOW - debut))
+      if [ "$age" -ge 86400 ] || [ "$age" -lt "-$MARGE_FUTUR_S" ]; then sans=$((sans + 1)); fi
+    fi
+  done
+  if [ "$vus" -eq 0 ]; then item '?' "$nom : journaux absents ou illisibles" "$src"; return 0; fi
+  [ "$sans" -eq 0 ] || doute="pas de réussite récente lisible, $(pluriel "$sans" 'journal' 'journaux') sans verdict"
+  juger_sauvegarde "$nom" "$ts" "$doute" "$src" "${ancien:-$NOW}"
+  if [ "$illisibles" -gt 0 ]; then
+    [ "$illisibles" -lt "$SEUIL_ILLISIBLES" ] || op='!'
+    item "$op" "$nom : dernière copie incomplète, $(pluriel "$illisibles" 'élément illisible' 'éléments illisibles')" "$src"
+  fi
+}
+
+# etape_icloud <name> <last ok date> <last state> <first miss since that ok>: a step
+# that failed or was postponed while Drive itself was copied. The threshold runs
+# from the first unsuccessful attempt, not from the last success: days when the Mac
+# was away hold no attempt and are not failures. Under it, a failure is information
+# (one upload error is common there) and a postponement is nothing. "-" is absent.
+etape_icloud() {
+  local nom="$1" ok="$2" etat="$3" echec="$4" src="icloud-drive-backup" ts depuis suite="aucune réussite dans le journal"
+  [ "$echec" != - ] || return 0
+  depuis="$(epoch_local "${echec/T/ }")" || { item '?' "$nom : journal méconnaissable" "$src"; return 0; }
+  if [ "$ok" != - ]; then
+    ts="$(epoch_local "${ok/T/ }")" || { item '?' "$nom : journal méconnaissable" "$src"; return 0; }
+    suite="dernière réussite le $(date -r "$ts" +%Y-%m-%d) ($(((NOW - ts) / 86400)) j)"
+  fi
+  if [ "$(((NOW - depuis) / 86400))" -ge "$SEUIL_SAUVEGARDE_JOURS" ]; then item '!' "$nom : $suite" "$src"
+  elif [ "$etat" = ko ]; then item i "$nom : dernier essai en échec, $suite" "$src"; fi
+}
+
+# icloud-drive-backup ends every run with one dated line, "exit N — files: …;
+# packages: …; photos …; offsite: …". Drive is copied when both its passes are,
+# whatever the exit code says of the later steps, which are judged apart. The
+# steps count only as far as the last run that reached the copy still names them
+# (a step switched off is not a failure).
+sauvegarde_icloud() {
+  local nom="copie d'iCloud Drive" src="icloud-drive-backup" ts="" ancien fin_ts ecrit doute="" avant
+  local premier dernier reussi pok pe pf ook oe of
+  if ! LC_ALL=C awk '
+      function v(x) { return x == "" ? "-" : x }
+      !/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9] icloud-drive-backup: exit [0-9]+ / { next }
+      { d = $1 "T" $2; if (!premier) premier = d; dernier = d }
+      $5 == 0 || /files: copied; packages: copied/ { reussi = d }
+      /files: / {
+        o = p = ""
+        n = split($0, s, "; ")
+        for (i = 1; i <= n; i++) {
+          if (s[i] ~ /^photos/) {
+            if (s[i] ~ /: copied/ && s[i] !~ /missing|could not|not copied|not be /) { if (p == "") p = "ok" } else p = "ko"
+          } else if (s[i] ~ /^offsite: /) {
+            o = s[i] ~ /^offsite: mirrored( and checked)?$/ ? "ok" : (s[i] ~ /^offsite: postponed/ ? "attente" : "ko")
+          }
+        }
+        if (p == "") pok = pe = pf = ""; else { pe = p; if (p == "ok") { pok = d; pf = "" } else if (!pf) pf = d }
+        if (o == "") ook = oe = of = ""; else { if (o != "attente") oe = o; if (o == "ok") { ook = d; of = "" } else if (!of) of = d }
+      }
+      END { if (!premier) exit 1; print premier, dernier, v(reussi), v(pok), v(pe), v(pf), v(ook), v(oe), v(of) }
+    ' "$ICLOUD_LOG" > "$TMP/icloud" 2> /dev/null; then
+    item '?' "$nom : journal absent ou méconnaissable" "$src"; return 0
+  fi
+  read -r premier dernier reussi pok pe pf ook oe of < "$TMP/icloud"
+  ancien="$(epoch_local "${premier/T/ }")" && fin_ts="$(epoch_local "${dernier/T/ }")" \
+    && ecrit="$(/usr/bin/stat -f %m "$ICLOUD_LOG")" \
+    && { [ "$reussi" = - ] || ts="$(epoch_local "${reussi/T/ }")"; } \
+    || { item '?' "$nom : journal méconnaissable" "$src"; return 0; }
+  # Written to more than a day after its last recognised line: the format changed,
+  # unless it is being written now, which is a run in progress (hourly lines).
+  if [ "$((ecrit - fin_ts))" -gt 86400 ] && [ "$((NOW - ecrit))" -gt "$ICLOUD_EN_COURS_S" ]; then
+    doute="journal écrit depuis, sans verdict lisible"
+  fi
+  avant="$(wc -l < "$TMP/items")"
+  juger_sauvegarde "$nom" "$ts" "$doute" "$src" "$ancien"
+  # Drive itself stale or unknown says it all.
+  [ "$(wc -l < "$TMP/items")" -eq "$avant" ] || return 0
+  etape_icloud "copie des photos iCloud" "$pok" "$pe" "$pf"
+  etape_icloud "copie hors site du dépôt Kopia" "$ook" "$oe" "$of"
+}
+
+section_sauvegardes() {
+  local avant n
+  avant="$(wc -l < "$TMP/items")"
+  sauvegarde_kopia
+  sauvegarde_icloud
+  tail -n +"$((avant + 1))" "$TMP/items" > "$TMP/sauvegardes"
+  n="$(awk -F'\t' '$1 == "!"' "$TMP/sauvegardes" | wc -l | tr -d ' ')"
+  printf '%s\n' "$n" > "$TMP/n_sauvegardes"
+  if grep -q '^?' "$TMP/sauvegardes"; then sec_etat sauvegardes inconnu
+  elif [ "$n" -gt 0 ]; then sec_etat sauvegardes constat
+  else sec_etat sauvegardes ok; fi
+}
+
 # run_section <name>: errexit on inside, isolated from the ERR trap of the
 # caller; a section that breaks is unknown and never stops the next ones.
 run_section() {
@@ -350,7 +533,7 @@ etat_de() { local f="$TMP/etat_$1"; cat "$f" 2>/dev/null || echo inconnu; }  # u
 # code_sortie: 2 if any section is unknown, else 1 if any is a finding, else 0.
 code_sortie() {
   local s e=0 f=0
-  for s in connexion changelog echecs; do
+  for s in connexion changelog echecs sauvegardes; do
     case "$(etat_de "$s")" in
       inconnu) e=1 ;;
       constat) f=1 ;;
@@ -401,7 +584,9 @@ ecrire_feuille() {
     mv -f "$TMP/remplacee" "$ETAT/traitees/proposition-$d.md" || return 1
     rm -f "$f"
     if [ -e "$ETAT/changelog-$d.md" ]; then mv -f "$ETAT/changelog-$d.md" "$ETAT/traitees/changelog-$d.md" || return 1; fi
-    deplacees=$((deplacees + 1))
+    # A sheet of backup information alone was never pushed (see pousser), so it is
+    # not one left untreated: count a finding, an unknown or news.
+    if grep -Eq '^[0-9]+\. \[[?!]\] | — changelog-' "$ETAT/traitees/proposition-$d.md"; then deplacees=$((deplacees + 1)); fi
   done
   if [ "$deplacees" -gt 0 ]; then
     if [ -s "$ETAT/non-traitees" ]; then compteur="$(cat "$ETAT/non-traitees")"; fi
@@ -420,15 +605,19 @@ pluriel() { if [ "$1" -eq 1 ]; then printf '%s %s' "$1" "$2"; else printf '%s %s
 # text, no path, no cause: unknown sections are named by fixed words.
 pousser() {
   local rc="$1" corps="" inconnus="" s en_attente=0
-  if [ "$feuille_ecrite" -ne 1 ] && [ "$rc" -eq 0 ]; then pousse=1; return 0; fi
+  # Healthy, and no news beyond backup information (which would repeat weekly).
+  if [ "$rc" -eq 0 ] && { [ "$feuille_ecrite" -ne 1 ] || [ "$n_versions" -eq 0 ]; }; then pousse=1; return 0; fi
   if [ "$n_versions" -gt 0 ]; then
     corps+="$(pluriel "$n_versions" 'version non revue' 'versions non revues')"
   fi
   if [ "$n_echecs" -gt 0 ]; then
     corps+="${corps:+ · }$(pluriel "$n_echecs" 'échec' 'échecs')"
   fi
+  if [ "$n_sauvegardes" -gt 0 ]; then
+    corps+="${corps:+ · }$(pluriel "$n_sauvegardes" 'sauvegarde à voir' 'sauvegardes à voir')"
+  fi
   if [ -n "$jours_connexion" ]; then corps+="${corps:+ · }connexion $jours_connexion j"; fi
-  for s in connexion changelog echecs; do
+  for s in connexion changelog echecs sauvegardes; do
     if [ "$(etat_de "$s")" = inconnu ]; then
       case "$s" in echecs) s="tâches" ;; esac
       inconnus+="${inconnus:+, }$s"
@@ -449,11 +638,12 @@ pousser() {
   push_text "setup-watch" "$corps"
 }
 
-for s in connexion changelog echecs; do run_section "$s"; done
+for s in connexion changelog echecs sauvegardes; do run_section "$s"; done
 
 [ ! -f "$TMP/jours_connexion" ] || jours_connexion="$(cat "$TMP/jours_connexion")"
 [ ! -f "$TMP/n_versions" ] || n_versions="$(cat "$TMP/n_versions")"
 [ ! -f "$TMP/n_echecs" ] || n_echecs="$(cat "$TMP/n_echecs")"
+[ ! -f "$TMP/n_sauvegardes" ] || n_sauvegardes="$(cat "$TMP/n_sauvegardes")"
 
 rc="$(code_sortie)"
 ecrire_feuille || fin 2 "écriture de la feuille impossible"

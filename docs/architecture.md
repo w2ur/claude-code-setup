@@ -7,7 +7,7 @@ How the pieces fit together, and why each one is shaped the way it is. The READM
 ```
 ┌───────────────────────────────────────────────────────────┐
 │                    You type a command                     │
-│      /audit  /cleanup  /new-app  /tech-debt  /sync-setup  │
+│         /cleanup  /new-app  /tech-debt  /sync-setup       │
 │   /model-review  /ship-plan  /design-audit  /setup-watch  │
 └─────────────────────────────┬─────────────────────────────┘
                               │
@@ -17,8 +17,6 @@ How the pieces fit together, and why each one is shaped the way it is. The READM
 │                                                           │
 │  implementer ───── sonnet                                 │
 │  troubleshooter ── inherit (never weaker than the caller) │
-│  docs-checker ─── sonnet (audits README, CLAUDE.md)       │
-│  portfolio-audit  haiku (compliance checks)               │
 │  dummy-visitor ── sonnet (bilingual naive-visitor review) │
 │                                                           │
 │  ┌────────────┐  ┌──────────────────────────────────┐     │
@@ -26,8 +24,8 @@ How the pieces fit together, and why each one is shaped the way it is. The READM
 │  │ per agent  │  │  portfolio-conventions (preload) │     │
 │  │ per project│  │  testing-conventions   (preload) │     │
 │  └────────────┘  │  python-uv             (preload) │     │
-│                  │  claude-md-hygiene     (preload) │     │
 │                  │  ── the rest load on demand ──   │     │
+│                  │  claude-md-hygiene               │     │
 │                  │  scheduled-jobs                  │     │
 │                  │  ci-and-branch-protection        │     │
 │                  │  memory-and-plans                │     │
@@ -60,7 +58,7 @@ How the pieces fit together, and why each one is shaped the way it is. The READM
 └───────────────────────────────────────────────────────────┘
 ```
 
-"Preload" means the skill is named in an agent's `skills:` frontmatter: `portfolio-conventions` in `troubleshooter`, `testing-conventions` and `python-uv` in `implementer`, `claude-md-hygiene` in `docs-checker`. Every other skill is reached from the global `CLAUDE.md` by a trigger line and loads only when that situation arises.
+"Preload" means the skill is named in an agent's `skills:` frontmatter: `portfolio-conventions` in `troubleshooter`, `testing-conventions` and `python-uv` in `implementer`. Every other skill is reached from the global `CLAUDE.md` by a trigger line and loads only when that situation arises.
 
 ![The workflow guide on the bug-fix scenario: triage, then L1, L2 and L3, then a regression test and the push gate](media/workflow-guide-bug-fix.png)
 
@@ -68,15 +66,15 @@ How the pieces fit together, and why each one is shaped the way it is. The READM
 
 ## Agents
 
-The model selection matters. I don't pay opus prices for a compliance check that haiku handles perfectly. Heavier, cross-file work doesn't live on a fixed agent — it escalates by dispatch, at the model tier the task calls for.
+The model selection matters. I don't pay opus prices for a file search that haiku handles perfectly. Heavier, cross-file work doesn't live on a fixed agent — it escalates by dispatch, at the model tier the task calls for.
 
-The `troubleshooter` is L3 of the escalation cascade: it diagnoses structural problems after a direct fix and systematic debugging have both failed, and produces plans. It runs on `inherit`, the session model, so it is never weaker than the caller. The `docs-checker` also verifies that declared URLs actually resolve. The `dummy-visitor` runs a two-phase review, perception versus intent, in French and English.
+The `troubleshooter` is L3 of the escalation cascade: it diagnoses structural problems after a direct fix and systematic debugging have both failed, and produces plans. It runs on `inherit`, the session model, so it is never weaker than the caller. The `dummy-visitor` runs a two-phase review, perception versus intent, in French and English.
 
 ## Skills
 
 - **portfolio-conventions**: condensed version of cross-project standards (naming, signature, dark mode, docs, the three-layer inventory that replaced the per-repo manifest, quality gates, display order). Loaded into `troubleshooter`.
 - **scheduled-jobs**: why each scheduled job exists, at the hour it is scheduled, and which plausible "fixes" are wrong — the login-keychain trap outside a GUI session, per-job PATH, the 0/1/2 exit convention. Current state is derived by `claude-scripts/jobs-inventory.sh`, never written into the skill — the prose version of that inventory drifted repeatedly before it was replaced by a script.
-- **claude-md-hygiene**: how to cut a CLAUDE.md without losing a fact — the four-bucket taxonomy (guard / instruction / domain knowledge / archaeology), the trigger-line shape without which an extracted skill never loads, the `.gitignore` prerequisite, and the line-coverage check that must be made to fail once before its silence counts as evidence. Loaded into `docs-checker`.
+- **claude-md-hygiene**: how to cut a CLAUDE.md without losing a fact — the four-bucket taxonomy (guard / instruction / domain knowledge / archaeology), the trigger-line shape without which an extracted skill never loads, the `.gitignore` prerequisite, and the line-coverage check that must be made to fail once before its silence counts as evidence.
 - **python-uv**: why `uv` is the only Python manager here, where the enforcement actually lives (a config file, emphatically not a shell rc — a scheduled job never sources one), and which plausible "fixes" are wrong. Loaded into `implementer`.
 - **ci-and-branch-protection**: the zero-coverage hole in an aggregate CI job (`jq 'all(.[]; …)'` over an empty set returns `true`, so the obvious gate reports success on nothing), why branch protection is advisory on a private repo on the free tier, and the three traps that permanently deadlock a solo merge.
 - **testing-conventions**: the regression-test comment format, property-test setup, the financial-math tolerance that was measured too tight at `1e-10`, and the measured blind spots of a green suite. Loaded into `implementer`.

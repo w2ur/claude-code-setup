@@ -8,7 +8,7 @@ function initialLang(){
   try{const s=localStorage.getItem(LANG_KEY);if(LANGS.indexOf(s)>=0)return s}catch(e){}
   return((navigator.language||"en").toLowerCase().indexOf("fr")===0)?"fr":"en";
 }
-const TC={"\/code-review":"#3B82F6","\/sync-setup":"#3B82F6","\/new-app":"#3B82F6","\/audit":"#3B82F6","\/cleanup":"#3B82F6","\/plan":"#3B82F6","\/context":"#3B82F6","\/rename":"#3B82F6","superpowers":"#A855F7","hook":"#F59E0B","conversation":"#64748B","manuel":"#64748B","claude":"#8B5CF6","npm":"#EF4444","git":"#F97316","gh ":"#F97316","skill":"#10B981","rapport":"#10B981","automatique":"#10B981","review":"#A855F7","prompt":"#8B5CF6","\u00e9dition":"#64748B","owner":"#64748B"};
+const TC={"\/code-review":"#3B82F6","\/sync-setup":"#3B82F6","\/new-app":"#3B82F6","\/cleanup":"#3B82F6","\/plan":"#3B82F6","\/context":"#3B82F6","\/rename":"#3B82F6","superpowers":"#A855F7","hook":"#F59E0B","conversation":"#64748B","manuel":"#64748B","claude":"#8B5CF6","npm":"#EF4444","git":"#F97316","gh ":"#F97316","skill":"#10B981","rapport":"#10B981","automatique":"#10B981","review":"#A855F7","prompt":"#8B5CF6","\u00e9dition":"#64748B","owner":"#64748B"};
 function gtc(t){const l=t.toLowerCase();for(const[k,c]of Object.entries(TC)){if(l.includes(k))return c}return"#94A3B8"}
 const F="'JetBrains Mono','SF Mono','Fira Code','Cascadia Code',monospace";
 const pill=(bg,color,text,key)=>h("span",{key,style:{fontSize:10,padding:"2px 7px",borderRadius:4,background:bg,color,fontWeight:600}},text);

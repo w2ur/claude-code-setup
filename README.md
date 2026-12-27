@@ -3,8 +3,8 @@ name: "Claude Code Setup"
 tagline_fr: "Mon workflow Claude Code, anonymisé et documenté."
 tagline_en: "My Claude Code workflow, anonymized and documented."
 about_en: "Claude Code hooks, agents and commands for running 10+ personal apps without babysitting every diff — MIT, hooks included."
-facts_fr: "9 commandes, 5 agents, 10 skills, 5 hooks et 7 mods."
-facts_en: "9 commands, 5 agents, 10 skills, 5 hooks and 7 mods."
+facts_fr: "8 commandes, 3 agents, 10 skills, 5 hooks et 7 mods."
+facts_en: "8 commands, 3 agents, 10 skills, 5 hooks and 7 mods."
 -->
 
 # Claude Code Setup
@@ -39,11 +39,10 @@ You type a command; it dispatches agents; agents load skills; hooks guard the wr
 [![A tour of the workflow guide: the bug-fix scenario, then the agents and skills, hooks and mods tabs, then the switch to French](docs/media/workflow-guide-tour.gif)](https://w2ur.github.io/claude-code-setup/workflow-guide.html)
 
 <details>
-<summary><strong>Commands (9)</strong> — entry points that orchestrate everything</summary>
+<summary><strong>Commands (8)</strong> — entry points that orchestrate everything</summary>
 
 | Command | What it does | When to use it |
 |---------|-------------|----------------|
-| `/audit` | Parallel docs-checker + portfolio-audit | Before releases, compliance sweeps |
 | `/new-app` | Full scaffold with portfolio compliance from day one, including a design direction | Starting a new project |
 | `/ship-plan` | Plan review → fold findings → stop for approval → execute → `/code-review high` → stop before push | Taking a written plan to reviewed code |
 | `/model-review` | Derives every model pin and headless job, sets the new model's effort, re-tests prompts and design scaffolding | When a new model release lands |
@@ -56,14 +55,12 @@ You type a command; it dispatches agents; agents load skills; hooks guard the wr
 </details>
 
 <details>
-<summary><strong>Agents (5)</strong> — the workers, each with a specific role and model</summary>
+<summary><strong>Agents (3)</strong> — the workers, each with a specific role and model</summary>
 
 | Agent | Model | Memory | What it does | What it doesn't do |
 |-------|-------|--------|--------------|--------------------|
 | **implementer** | `sonnet` | yes | Executes tasks with "done when" criteria | Architecture decisions |
 | **troubleshooter** | `inherit` | yes | L3 of the escalation cascade: structural diagnosis, produces plans | Write production code |
-| **docs-checker** | `sonnet` | — | Audits + fixes README, CLAUDE.md, verifies declared URLs resolve | Compliance standards |
-| **portfolio-audit** | `haiku` | — | Read-only compliance check (signature, secrets, tests) | Fix anything |
 | **dummy-visitor** | `sonnet` | — | Bilingual FR/EN naive visitor — perception vs. intent review | Compare to competitors |
 
 </details>

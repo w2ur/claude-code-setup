@@ -18,6 +18,14 @@
 #   SUMMARY actions=<n> auto=<n> confirm=<n>
 # A clean tree prints only that SUMMARY line, with actions=0.
 #
+# Emptying a work folder (a finished job's tmp/, a state/*/scratch) is
+# fail-closed: anything that cannot be read or decided is kept, a folder a
+# process or session is using is left alone, and a top-level entry holding a
+# git repository is never deleted, only reported. A sweep that cannot tell what
+# is in use says "sweep SKIPPED" in a REPORT row, which cleanup-cron.sh reads as
+# unknown. Caches are cleaned in apply mode only, through each tool's own
+# command, and are never counted as actions.
+#
 # Safety: every path this script deletes/archives is built from $ROOT (the
 # canonicalized root directory) and validated by assert_under_root before
 # any filesystem mutation. The script refuses to run at all if
@@ -50,7 +58,11 @@ SESSION_WATCH_DAYS=1    # state/session-watch/ -- files of a retired mod,
                         # find -mtime +N rounds down: this matches files at
                         # least 48 h old, not 24 h.
 BACKUPS_KEEP=2          # backups/ -- keep the newest N *.claude.json.backup.*
-                        # files (see the two traps documented in do_backups).
+                        # files (see the two traps documented in do_backups)...
+BACKUPS_MIN_AGE_MIN=60  # ...among those older than this many minutes. Open
+                        # sessions write one every minute or so: without the
+                        # floor the verify pass finds new ones and reads them
+                        # as a sweep that did not converge.
 SHELL_SNAPSHOTS_KEEP=1  # shell-snapshots/ -- keep the newest N, PLUS any
                         # snapshot protected by the liveness guard (see
                         # oldest_claude_cli_start_epoch).
@@ -70,6 +82,25 @@ JOB_LOG_TRUNCATE_ABOVE_LINES=4000
                         # plist log between `apply` and its verify `plan`,
                         # so a single threshold would re-plan that log on
                         # the verify pass and fail the convergence check.
+
+JOB_TMP_IDLE_DAYS=3     # jobs/<id>/tmp is emptied once the job is finished,
+                        # no live session belongs to it and nothing in the
+                        # job folder is newer than this
+JOB_FINISHED_STATES="done failed stopped"  # state.json .state; any other
+                        # value, a waiting job included, is kept
+SCRATCH_IDLE_DAYS=14    # state/*/scratch is emptied once nothing in it is newer
+TMP_REPORT_MB="${TMP_REPORT_MB:-500}"      # TMP_ROOT entries over this size...
+TMP_REPORT_IDLE_DAYS=3  # ...and untouched this long are reported, never deleted
+LSOF_TIMEOUT_S=60       # one lsof run; a timeout keeps the folder
+CLAUDE_TIMEOUT_S=60     # `claude agents --json`; a timeout skips the jobs tier
+CACHE_TIMEOUT_S="${CACHE_TIMEOUT_S:-600}"  # per cache command; a timeout is a skip
+
+TMP_ROOT="${TMP_ROOT:-/private/tmp}"
+LSOF_BIN="${LSOF_BIN:-/usr/sbin/lsof}"
+CLAUDE_BIN="${CLAUDE_BIN:-claude}"
+UV_BIN="${UV_BIN:-uv}"
+NPM_BIN="${NPM_BIN:-npm}"
+PNPM_BIN="${PNPM_BIN:-pnpm}"
 
 # Plans that are live working documents regardless of age -- never archived.
 PLANS_HOLD_PATTERNS=(
@@ -121,6 +152,9 @@ fi
 # depend on the target already existing on disk.
 ROOT="$(cd "$CLAUDE_DIR" && pwd -P)"
 
+WORK="$(mktemp -d -t disk-hygiene)"
+trap 'rm -rf -- "$WORK"' EXIT
+
 ACTIONS=0
 AUTO_COUNT=0
 CONFIRM_COUNT=0
@@ -134,8 +168,8 @@ CATEGORY_HEADER_PRINTED="false"
 # as a dependency of gcloud-cli/mpv/yt-dlp/vapoursynth/peon-ping, and behind it
 # sits Apple's /usr/bin/python3 (3.9.6). Order: `uv python find` (forced to
 # managed-only), then uv's ~/.local/bin shim — the shim is what makes this work
-# under the 15th-of-month cleanup entry, whose PATH (`~/.local/bin:/usr/bin:/bin`)
-# carries the shims but no uv at all.
+# under a PATH such as `~/.local/bin:/usr/bin:/bin`, which carries the shims
+# but no uv at all.
 #
 # NOT fatal here, deliberately, and this is the one script in the set where that
 # is right: Python is used by exactly one check (payload-baseline orphans) and a
@@ -190,7 +224,9 @@ emit() {
     echo "# $CURRENT_CATEGORY"
     CATEGORY_HEADER_PRINTED="true"
   fi
-  printf '%s\t%s\t%s\n' "$verb" "$path" "$reason"
+  # A tab or newline in a name would forge a row, or a SUMMARY line.
+  local shown="${path//$'\n'/?}" why="${reason//$'\n'/?}"
+  printf '%s\t%s\t%s\n' "$verb" "${shown//$'\t'/?}" "${why//$'\t'/?}"
   ACTIONS=$((ACTIONS + 1))
   if [ "$tier" = "auto" ]; then
     AUTO_COUNT=$((AUTO_COUNT + 1))
@@ -380,7 +416,7 @@ do_backups() {
   listing="$(
     while IFS= read -r -d '' f; do
       printf '%s\t%s\n' "$(stat -f %m "$f")" "$f"
-    done < <(find "$dir" -mindepth 1 -maxdepth 1 -type f -name '.claude.json.backup.*' -print0)
+    done < <(find "$dir" -mindepth 1 -maxdepth 1 -type f -name '.claude.json.backup.*' -mmin "+$BACKUPS_MIN_AGE_MIN" -print0)
   )"
   [ -z "$listing" ] && return 0
 
@@ -483,7 +519,7 @@ do_job_logs() {
   # script can keep its own log); others are leftovers of retired jobs. The
   # owner tells them apart. A comment, not a REPORT action: a row that can
   # never be acted on for daemon.log would sit in cleanup-cron's owner-action
-  # count every month and teach the owner to skip that count.
+  # count every week and teach the owner to skip that count.
   local f
   while IFS= read -r -d '' f; do
     # Here-string, not a pipe: under pipefail an early-exiting grep -q can
@@ -542,6 +578,370 @@ do_plans_archive() {
     fi
   done < <(find "$dir" -mindepth 1 -maxdepth 1 ! -name archive ! -name '.*' \
              \( \( -type f -mtime "+$PLANS_ARCHIVE_DAYS" \) -o -type d \) -print0 | sort -z)
+}
+
+# ---------------------------------------------------------------------------
+# Shared by the categories that delete work folders
+#
+# One rule, on purpose blunt: what holds a git repository is never deleted.
+# Deciding whether a repository's work also lives elsewhere was tried and lost
+# data four ways (ignored files, borrowed objects, submodules, volatile
+# origins).
+# ---------------------------------------------------------------------------
+
+# Runs a command in its own process group and kills the group after $1 seconds
+# (exit 124). macOS ships no GNU timeout.
+run_limited() {
+  /usr/bin/perl -e 'my $t = shift; my $p = fork; exit 125 unless defined $p;
+    if (!$p) { setpgrp(0, 0); exec @ARGV; exit 127 }
+    local $SIG{ALRM} = sub { kill "KILL", -$p; waitpid $p, 0; exit 124 };
+    alarm $t; waitpid $p, 0; exit($? & 127 ? 128 + ($? & 127) : $? >> 8)' "$@"
+}
+
+canon() { (cd "$1" 2>/dev/null && pwd -P); }
+
+is_within() { case "$1" in "$2"|"$2"/*) return 0 ;; *) return 1 ;; esac; }
+
+human_size() { du -shx "$1" 2>/dev/null | awk 'NR==1{print $1}' || true; }
+
+# 0 = nothing in the tree is newer than $2 days, 1 = something is, 2 = the tree
+# could not be read. Directories count too: an unpacked archive keeps old file
+# dates, so the folder dates are what show it is new.
+tree_idle() {
+  local newer
+  newer="$(find "$1" ! -mmin "+$(($2 * 1440))" -print -quit 2>/dev/null)" || return 2
+  [ -z "$newer" ]
+}
+
+# The same between two removals: true when nothing below $1 is newer than $2
+# days. The dates of $1 and of $3, which the removals themselves change, are
+# not looked at. Anything unreadable is "no".
+idle_below() {
+  local newer
+  newer="$(find "$1" -mindepth 1 ! -path "${3:-$1}" ! -mmin "+$(($2 * 1440))" -print -quit 2>/dev/null)" || return 1
+  [ -z "$newer" ]
+}
+
+# 0 = a process of this user has a file or its working folder in the tree,
+# 1 = none has, 2 = lsof cannot say, 3 = this path cannot be compared with what
+# lsof prints. lsof exits 1 on ordinary runs, so its status proves nothing: a
+# run counts only when it lists the file this very call holds open.
+in_use() {
+  local LC_ALL=C tree="$1" work rc=0
+  case "$tree" in *[![:print:]]*|*\\*) return 3 ;; esac
+  work="$(canon "$WORK")" || return 2
+  run_limited "$LSOF_TIMEOUT_S" "$LSOF_BIN" -nPw -a -u "$(id -u)" -Fn \
+    9>"$work/lsof-held" >"$work/lsof.out" 2>/dev/null </dev/null || rc=$?
+  [ "$rc" -le 1 ] || return 2
+  grep -Fxq -- "n$work/lsof-held" "$work/lsof.out" || return 2
+  rc=0
+  TREE="$tree" awk 'BEGIN { t = "n" ENVIRON["TREE"] }
+    $0 == t || index($0, t "/") == 1 { found = 1; exit }
+    END { exit found ? 10 : 11 }' "$work/lsof.out" || rc=$?
+  case "$rc" in 10) return 0 ;; 11) return 1 ;; *) return 2 ;; esac
+}
+
+# A folder holding HEAD, objects/ and refs/ is a repository without a .git.
+is_bare_repo() { [ -e "$1/HEAD" ] && [ -d "$1/objects" ] && [ -d "$1/refs" ]; }
+
+# 0 = a git repository or checkout sits in $1 at any depth, 1 = none does,
+# 2 = the search failed. Symlinks are not followed.
+holds_git() {
+  local found hit
+  found="$(mktemp "$WORK/found.XXXXXX")" || return 2
+  find "$1" \( -iname .git -o -iname HEAD \) -print0 > "$found" 2>/dev/null || return 2
+  while IFS= read -r -d '' hit <&4; do
+    case "${hit##*/}" in .[gG][iI][tT]) return 0 ;; esac
+    if is_bare_repo "${hit%/*}"; then return 0; fi
+  done 4< "$found"
+  return 1
+}
+
+# Read-only folders (module caches) would leave half a tree behind. find does
+# not follow links, so nothing outside the entry changes mode. rm -x never
+# enters a volume mounted after the mount check.
+remove_entry() {
+  assert_under_root "$1"
+  if [ -d "$1" ] && [ ! -L "$1" ]; then
+    find "$1" -type d ! -perm -u+w -exec chmod u+w {} + 2>/dev/null || true
+  fi
+  rm -rfx -- "$1" 2>/dev/null || true
+  if [ -e "$1" ] || [ -L "$1" ]; then
+    emit "REPORT" "$1" "left behind: could not be deleted completely, remove by hand" "confirm"
+  fi
+}
+
+# Removes the top-level entries of $1 that hold no git repository. $2 = the
+# reason shown; the rest is a command that must still say yes immediately
+# before each removal, since the checks above it take time.
+sweep_tree() {
+  local tree="$1" why="$2"
+  shift 2
+  local mounts rc=0 w entry size
+
+  if ! mounts="$(/sbin/mount)"; then
+    emit "REPORT" "$tree" "sweep SKIPPED for this folder -- cannot list mounted volumes" "confirm"
+    return 0
+  fi
+  if grep -Fq -e " on $tree/" -e " on $tree (" <<< "$mounts"; then
+    emit "REPORT" "$tree" "kept: a volume is mounted inside" "confirm"
+    return 0
+  fi
+  if [ -e "$tree/.git" ] || is_bare_repo "$tree"; then
+    emit "REPORT" "$tree" "kept ($(human_size "$tree")): is itself a git repository" "confirm"
+    return 0
+  fi
+  in_use "$tree" || rc=$?
+  case "$rc" in
+    0) print_comment "in use, kept: $tree"; return 0 ;;
+    1) ;;
+    3) emit "REPORT" "$tree" "kept: its path cannot be compared with lsof's output" "confirm"; return 0 ;;
+    *) emit "REPORT" "$tree" "sweep SKIPPED for this folder -- lsof gave no usable output" "confirm"; return 0 ;;
+  esac
+
+  w="$(mktemp -d "$WORK/tree.XXXXXX")"
+  : > "$w/go"; : > "$w/git"
+  if ! find "$tree" -mindepth 1 -maxdepth 1 -print0 > "$w/all" 2>/dev/null; then
+    emit "REPORT" "$tree" "kept: cannot be listed" "confirm"
+    return 0
+  fi
+  # Every entry is judged before any is removed: one failed search keeps all.
+  while IFS= read -r -d '' entry <&6; do
+    rc=0; holds_git "$entry" || rc=$?
+    case "$rc" in
+      0) printf '%s\0' "$entry" >> "$w/git" ;;
+      1) printf '%s\0' "$entry" >> "$w/go" ;;
+      *) emit "REPORT" "$tree" "kept: cannot be searched for git repositories" "confirm"; return 0 ;;
+    esac
+  done 6< "$w/all"
+
+  while IFS= read -r -d '' entry <&6; do
+    emit "REPORT" "$entry" "kept ($(human_size "$entry")): holds a git repository" "confirm"
+  done 6< "$w/git"
+
+  while IFS= read -r -d '' entry <&6; do
+    size="$(human_size "$entry")"
+    if [ "$MODE" = "apply" ]; then
+      if ! "$@"; then
+        print_comment "kept at the last check: $tree"
+        return 0
+      fi
+      chmod u+w "$tree" 2>/dev/null || true
+    fi
+    emit "DELETE" "$entry" "$size, $why" "auto"
+    if [ "$MODE" = "apply" ]; then
+      remove_entry "$entry"
+    fi
+  done 6< "$w/go"
+}
+
+# ---------------------------------------------------------------------------
+# AUTO tier -- work folders of finished jobs and past sessions
+# ---------------------------------------------------------------------------
+
+# Writes the session and job ids, and the working folders, of everything alive.
+# $1 = ids file, $2 = folders file. Fails with a reason when that is unknown,
+# and every write is checked: a short list would read as "not alive".
+load_live() {
+  local ids="$1" cwds="$2" sdir="$ROOT/sessions" f pid agents rows id sid cwd
+  { : > "$ids" && : > "$cwds"; } || { echo "cannot write the live list"; return 1; }
+  [ -d "$sdir" ] && [ -r "$sdir" ] && [ -x "$sdir" ] || { echo "no readable sessions/"; return 1; }
+  command -v jq >/dev/null 2>&1 || { echo "no jq"; return 1; }
+  ps -p "$$" >/dev/null 2>&1 || { echo "ps cannot be run"; return 1; }
+  for f in "$sdir"/*.json; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    pid="$(jq -r 'select((.sessionId|type)=="string") | .pid | numbers' "$f" 2>/dev/null)" && [ -n "$pid" ] \
+      || { echo "a session file cannot be read"; return 1; }
+    ps -p "$pid" >/dev/null 2>&1 || continue
+    jq -r '.sessionId, (.jobId // empty)' "$f" >> "$ids" 2>/dev/null || { echo "a session file cannot be read"; return 1; }
+    jq -r '.cwd // empty' "$f" >> "$cwds" 2>/dev/null || { echo "a session file cannot be read"; return 1; }
+  done
+  # The only place that ties a job id to a session id that differs from it.
+  agents="$(run_limited "$CLAUDE_TIMEOUT_S" "$CLAUDE_BIN" agents --json </dev/null 2>/dev/null)" \
+    || { echo "\`claude agents --json\` failed"; return 1; }
+  rows="$(jq -r 'if type=="array" then .[] | [(.pid // "-"), (.id // "-"), (.sessionId // "-"), (.cwd // "-")] | @tsv else error("not a list") end' <<< "$agents" 2>/dev/null)" \
+    || { echo "\`claude agents --json\` gave no list"; return 1; }
+  while IFS=$'\t' read -r pid id sid cwd; do
+    [ -n "$pid" ] || continue
+    if [ "$pid" != "-" ] && ! ps -p "$pid" >/dev/null 2>&1; then continue; fi
+    printf '%s\n%s\n' "$id" "$sid" >> "$ids" || { echo "cannot write the live list"; return 1; }
+    printf '%s\n' "$cwd" >> "$cwds" || { echo "cannot write the live list"; return 1; }
+  done <<< "$rows" || { echo "cannot read the agent list"; return 1; }
+  return 0
+}
+
+# True when a live working folder is $1 or below it, or the list is unreadable.
+cwd_inside() {
+  local live real
+  while IFS= read -r live; do
+    [ -n "$live" ] || continue
+    real="$(canon "$live")" || real="$live"
+    if is_within "$real" "$1"; then return 0; fi
+  done < "$2" || return 0
+  return 1
+}
+
+# $1 = job folder, $2 = ids file, $3 = folders file.
+job_is_live() {
+  local jobdir="$1" job="${1##*/}" sid rsid live
+  sid="$(jq -r '.sessionId // empty' "$jobdir/state.json" 2>/dev/null)" || return 0
+  rsid="$(jq -r '.resumeSessionId // empty' "$jobdir/state.json" 2>/dev/null)" || return 0
+  while IFS= read -r live; do
+    [ -n "$live" ] || continue
+    case "$live" in "$job"|"$job"-*) return 0 ;; esac
+    if [ "$live" = "$sid" ] || [ "$live" = "$rsid" ]; then return 0; fi
+  done < "$2" || return 0
+  cwd_inside "$jobdir" "$3"
+}
+
+job_state() { jq -r '.state | strings' "$1/state.json" 2>/dev/null; }
+
+is_finished() { case " $JOB_FINISHED_STATES " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+
+# The last look before one removal from a job's tmp/. The idle test comes last:
+# it is the quickest, so the least can happen after it.
+job_still_free() {
+  local jobdir="$1" state why rc=0
+  state="$(job_state "$jobdir")" || return 1
+  is_finished "$state" || return 1
+  if ! why="$(load_live "$WORK/live-ids" "$WORK/live-cwds")"; then
+    emit "REPORT" "$jobdir" "finished-job sweep SKIPPED -- which sessions are alive is unknown ($why)" "confirm"
+    return 1
+  fi
+  ! job_is_live "$jobdir" "$WORK/live-ids" "$WORK/live-cwds" || return 1
+  in_use "$jobdir/tmp" || rc=$?
+  if [ "$rc" -ne 1 ]; then
+    [ "$rc" -ne 2 ] || emit "REPORT" "$jobdir" "sweep SKIPPED for this folder -- lsof gave no usable output" "confirm"
+    return 1
+  fi
+  idle_below "$jobdir" "$JOB_TMP_IDLE_DAYS" "$jobdir/tmp"
+}
+
+# The same for a scratch folder. A session working anywhere in its run folder
+# keeps it.
+scratch_still_free() {
+  local d="$1" why rc=0
+  if ! why="$(load_live "$WORK/live-ids" "$WORK/live-cwds")"; then
+    emit "REPORT" "$d" "scratch sweep SKIPPED -- which sessions are alive is unknown ($why)" "confirm"
+    return 1
+  fi
+  ! cwd_inside "${d%/*}" "$WORK/live-cwds" || return 1
+  in_use "$d" || rc=$?
+  if [ "$rc" -ne 1 ]; then
+    [ "$rc" -ne 2 ] || emit "REPORT" "$d" "sweep SKIPPED for this folder -- lsof gave no usable output" "confirm"
+    return 1
+  fi
+  idle_below "$d" "$SCRATCH_IDLE_DAYS"
+}
+
+do_jobs() {
+  category_start "jobs"
+  local dir="$ROOT/jobs"
+  [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
+
+  local jobdir tmp state why unknown=0 rc
+  if ! why="$(load_live "$WORK/live-ids" "$WORK/live-cwds")"; then
+    emit "REPORT" "$dir" "finished-job sweep SKIPPED -- which sessions are alive is unknown ($why)" "confirm"
+    return 0
+  fi
+
+  while IFS= read -r -d '' jobdir <&5; do
+    tmp="$jobdir/tmp"
+    [ -d "$tmp" ] && [ ! -L "$tmp" ] || continue
+    [ -n "$(find "$tmp" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ] || continue
+    state="$(job_state "$jobdir")" && [ -n "$state" ] || { unknown=$((unknown + 1)); continue; }
+    is_finished "$state" || continue
+    job_is_live "$jobdir" "$WORK/live-ids" "$WORK/live-cwds" && continue
+    rc=0; tree_idle "$jobdir" "$JOB_TMP_IDLE_DAYS" || rc=$?
+    [ "$rc" -ne 2 ] || { unknown=$((unknown + 1)); continue; }
+    [ "$rc" -eq 0 ] || continue
+    sweep_tree "$tmp" "finished job, idle over ${JOB_TMP_IDLE_DAYS}d" job_still_free "$jobdir"
+  done 5< <(find "$dir" -mindepth 1 -maxdepth 1 -type d -print0 | sort -z)
+
+  if [ "$unknown" -gt 0 ]; then
+    print_comment "jobs: $unknown job(s) with a tmp/ kept -- state.json or the folder cannot be read; unknown, not finished"
+  fi
+}
+
+do_scratch() {
+  category_start "scratch"
+  local dir="$ROOT/state" d rc why loaded=""
+  [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
+  for d in "$dir"/*/scratch; do
+    [ -d "$d" ] && [ ! -L "$d" ] && [ ! -L "${d%/*}" ] || continue
+    [ -n "$(find "$d" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ] || continue
+    rc=0; tree_idle "$d" "$SCRATCH_IDLE_DAYS" || rc=$?
+    [ "$rc" -ne 2 ] || { emit "REPORT" "$d" "kept: cannot be read" "confirm"; continue; }
+    [ "$rc" -eq 0 ] || continue
+    if [ -z "$loaded" ]; then
+      if ! why="$(load_live "$WORK/live-ids" "$WORK/live-cwds")"; then
+        emit "REPORT" "$dir" "scratch sweep SKIPPED -- which sessions are alive is unknown ($why)" "confirm"
+        return 0
+      fi
+      loaded=1
+    fi
+    if cwd_inside "${d%/*}" "$WORK/live-cwds"; then
+      print_comment "in use by a live session, kept: $d"
+      continue
+    fi
+    sweep_tree "$d" "scratch idle over ${SCRATCH_IDLE_DAYS}d" scratch_still_free "$d"
+  done
+}
+
+# Report only: a worktree folder under state/ is removed by whoever made it.
+do_state_worktrees() {
+  category_start "state-worktrees"
+  local d
+  for d in "$ROOT"/state/*/wt; do
+    [ -d "$d" ] && [ ! -L "$d" ] || continue
+    [ -n "$(find "$d" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ] || continue
+    emit "REPORT" "$d" "worktree folder ($(human_size "$d")), never deleted here" "confirm"
+  done
+}
+
+# Report only, outside $ROOT.
+do_system_tmp() {
+  category_start "system-tmp"
+  [ -d "$TMP_ROOT" ] || return 0
+  [ -r "$TMP_ROOT" ] || { print_comment "system-tmp: $TMP_ROOT cannot be read -- unknown"; return 0; }
+  local entry kb
+  while IFS= read -r -d '' entry <&5; do
+    kb="$(du -skx "$entry" 2>/dev/null | awk 'NR==1{print $1}' || true)"
+    [ -n "$kb" ] && [ "$kb" -gt $((TMP_REPORT_MB * 1024)) ] || continue
+    tree_idle "$entry" "$TMP_REPORT_IDLE_DAYS" || continue
+    emit "REPORT" "$entry" "$((kb / 1024)) MB, untouched for ${TMP_REPORT_IDLE_DAYS}d" "confirm"
+  done 5< <(find "$TMP_ROOT" -mindepth 1 -maxdepth 1 -user "$(id -u)" \( -type f -o -type d \) -print0 | sort -z)
+}
+
+# ---------------------------------------------------------------------------
+# Package caches -- apply only, each through its own tool, never counted
+# ---------------------------------------------------------------------------
+
+run_cache() {
+  local label="$1" rc=0
+  shift
+  if ! command -v "$1" >/dev/null 2>&1; then
+    print_comment "$label: skipped, $(basename "$1") not found"
+    return 0
+  fi
+  # From $HOME: no project's package.json may choose the tool version.
+  (cd "$HOME" && run_limited "$CACHE_TIMEOUT_S" "$@" </dev/null >/dev/null 2>&1) || rc=$?
+  case "$rc" in
+    0) print_comment "$label: done" ;;
+    124) print_comment "$label: skipped, still running after ${CACHE_TIMEOUT_S}s (busy?)" ;;
+    *) print_comment "$label: skipped, exit $rc (busy or failed)" ;;
+  esac
+}
+
+# The caches belong to the machine, not to CLAUDE_DIR, so a sweep of another
+# tree leaves them alone unless HYGIENE_CACHES=1 asks (tests, with stubs).
+do_caches() {
+  [ "$MODE" = "apply" ] || return 0
+  [ "$ROOT" = "$(canon "$HOME/.claude")" ] || [ "${HYGIENE_CACHES:-0}" = 1 ] || return 0
+  category_start "caches"
+  run_cache "uv cache prune" "$UV_BIN" cache prune
+  run_cache "npm cache verify" "$NPM_BIN" cache verify
+  run_cache "pnpm store prune" "$PNPM_BIN" store prune
 }
 
 # ---------------------------------------------------------------------------
@@ -681,7 +1081,7 @@ do_projects() {
   live_encoded="$(collect_live_project_paths | while IFS= read -r p; do printf '%s\n' "$(normalize_encode "$p")"; done | sort -u)"
 
   # Kept dirs are comments, not rows: a row nobody can act on would sit in
-  # cleanup-cron's owner-action count every month (see do_job_logs).
+  # cleanup-cron's owner-action count every week (see do_job_logs).
   local entry base norm unknown=0 kept_memory=""
   while IFS= read -r -d '' entry; do
     base="$(basename "$entry")"
@@ -696,7 +1096,7 @@ do_projects() {
       unknown) unknown=$((unknown + 1)); continue ;;
       # Not "stale": with no transcript nothing says the folder is gone. A
       # shell whose name still decodes to a folder is left alone: the next
-      # session there would recreate it, and the row would return monthly.
+      # session there would recreate it, and the row would return every week.
       empty)
         if project_name_decodes_to_existing_dir "$base"; then
           continue
@@ -842,6 +1242,11 @@ main() {
   do_payload_baselines
   do_projects
   do_plugins
+  do_jobs
+  do_scratch
+  do_state_worktrees
+  do_system_tmp
+  do_caches
 
   echo "SUMMARY actions=$ACTIONS auto=$AUTO_COUNT confirm=$CONFIRM_COUNT"
 }

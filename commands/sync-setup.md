@@ -44,6 +44,9 @@ If it exits 2, the sync could not run: never read that as clean. Read the
 the live source. A config error (missing or unreadable file, a key left null, a
 regex that does not compile, no `audit_patterns`, no file matching `file_map`):
 fix the gitignored `anonymization.yaml`. Nothing was written in any of these cases.
+One exit 2 is different: `the workflow guide is unknown` means that everything else
+was synced and only `docs/workflow-guide.html` was left as it was (see Step 4).
+Repair the live guide and re-run before committing.
 
 If it exits 1, the audit gate found a pattern that must not be published, and
 nothing gets committed. A hit in the would-be output means nothing was
@@ -93,11 +96,20 @@ The live guide's arrays are generated too, by the same script: before syncing, r
 then write the prose it lists as owed in `~/Dev/workflow-guide.html`; exit 2, or any
 other code (127 when the checkout is missing), means it could not run — stop and report it. Sync once `--check` exits 0.
 
-`sync.py` regenerates the `docs/workflow-guide.html` DATA arrays (COMMANDS,
-AGENTS, SKILLS, HOOKS) directly from live config via
-`scripts/generate_workflow_guide.py`. It derives the verifiable fields (agents
-lists, model and effort pins, skills, memory, hook events/modes, preloaded) and preserves the
-hand-written prose for existing entries.
+`sync.py` regenerates `docs/workflow-guide.html` from live config via
+`scripts/generate_workflow_guide.py`: the DATA arrays (COMMANDS, AGENTS, SKILLS,
+HOOKS, MODS), plus the page's `<head>` and renderer, spliced in from
+`~/Dev/claude-code-setup/scripts/workflow-guide/`. It derives the verifiable
+fields (agents lists, model and effort pins, skills, memory, hook events/modes,
+preloaded) and preserves the hand-written prose for existing entries. An entry
+whose source file matches `skip` in `anonymization.yaml` is left out of the
+published guide, and so is its name in the `skills` and `agents` lists of other
+entries; the live guide keeps both. Prose is not filtered, `args` included. A
+guide that cannot be generated (no live guide, no `<head>`, not exactly one
+renderer marker, a SYNC-PRIVATE marker inside an array, unusable `settings.json`
+or mod manifest) is unknown: the sync writes everything else and exits 2. Report
+it, never call the repo current. Frontmatter that cannot be parsed also exits 2,
+but before anything is written.
 
 **The guide is bilingual.** Every prose field has an `_en` sibling —
 `desc`/`desc_en`, `when`/`when_en`, `args`/`args_en`, `agents`/`agents_en`.
@@ -110,11 +122,13 @@ A genuinely new entry gets `TODO: write desc` / `TODO: write desc_en`
 placeholders in both languages, and its `args_en` is seeded with the French
 `argument-hint`; all of it is listed under `Guide TODOs` in the output.
 
-The renderer and the `SCENARIOS` array are preserved byte-for-byte — they are
-NOT auto-derived. If a new command/agent/skill/hook needs a description, write
-**both** languages, or if SCENARIOS prose references a retired hook, edit
-`~/Dev/workflow-guide.html` by hand (that live file supplies the preserved
-prose and the renderer), then re-run sync.
+The `SCENARIOS` array is preserved byte-for-byte: it is NOT auto-derived. If a
+new command/agent/skill/hook/mod needs a description, write **both** languages,
+or if SCENARIOS prose references a retired hook, edit `~/Dev/workflow-guide.html`
+by hand, then re-run sync. The `<head>` and the renderer are the exception: their
+source is `scripts/workflow-guide/head.html` and `renderer.js` in the repo, and
+an edit made to them in `~/Dev/workflow-guide.html` is overwritten by the next
+`--live`. Edit them in the repo, then run `--live`.
 
 ## Step 5: Final audit
 

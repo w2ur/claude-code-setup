@@ -126,6 +126,15 @@ and the fix loop's re-check never repeats it.
    gap is on the first screen. A gap already found in step 3 gets the benchmark
    appended to its `Why` rather than a second row.
 
+## 3c. Stranger test (fix mode, new or rewritten page only)
+
+Before the page goes live, the main session runs the `dummy-visitor` agent on
+the local build, with the page's address and the project path, while nothing
+else uses the Playwright browser; serve the build over http. Judge its Phase 1
+only: if it does not show what the page is and what to do there, that is a
+`blocker`, quoted from the visit. After the fix, one second visit by a new
+agent; if it fails too, stop and propose {author-first-name} a different form, not new words.
+
 ## 4. Motion and interaction
 
 When the target animates or responds to gestures, read

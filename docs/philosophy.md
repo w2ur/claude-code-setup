@@ -70,7 +70,7 @@ I kept hitting the rate limit. Multiple times a day. Even on the max plan. I was
 So I started asking: does a compliance audit really need Opus? Does checking if a README matches the actual dependencies require the most powerful model? Obviously not.
 
 The current split:
-- **Haiku** for audits and compliance checks (portfolio-audit) — it's reading files and comparing against a checklist
+- **Haiku** for audits and compliance checks — it's reading files and comparing against a checklist
 - **Sonnet** for standard implementation — single-file changes, writing tests, docs updates, straightforward bugs
 - **Opus** for two things only: architecture decisions (the architect agent) and complex implementation that touches many files or that Sonnet failed at
 

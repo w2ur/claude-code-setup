@@ -23,7 +23,7 @@ These are the active portfolio-wide rules.
 
 ## Documentation
 
-- README: plus the Layer 2 pitch block (below). Created at project init, never boilerplate. It is a **landing page, not the manual** — the shape below is checked by `docs-checker`.
+- README: plus the Layer 2 pitch block (below). Created at project init, never boilerplate. It is a **landing page, not the manual**.
 
 ### README landing-page shape
 

@@ -12,6 +12,9 @@ tiers themselves come from the **Sub-agents** section of `~/.claude/CLAUDE.md`.
 `$0` is the plan path. **If it is empty, or not a `.md` file under `~/.claude/plans/`, stop
 and ask** — plans never live in a repo, and a `*-review.md` file is not a plan.
 
+**A plan the owner has already approved in this conversation, with its review folded in, starts at
+Step 4**: do not review it or ask for approval a second time.
+
 ## Step 1 — review (opus)
 
 Invoke the `plan-reviewer:plan-review` skill on `$0`. **`$0` overrides the skill's

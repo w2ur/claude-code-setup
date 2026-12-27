@@ -113,12 +113,24 @@ and the check must be run under launchd — from a session it cannot fail.
 **`cleanup`** — runs `cleanup-cron.sh`, **not** `claude -p "/cleanup"`. `/cleanup`
 commits at Step 1, can fire `/sync-setup` at Step 4, and its CONFIRM tier is
 interactive by design — none of that is safe unattended. The wrapper covers **Step 0's
-AUTO tier only** and logs the rest as `owner action:`. Any run that could not run or measured nothing exits **2**; a sweep that does not
-converge exits 1; a run pushes once through `notifier.sh` (job name, exit code,
-cause words, never a path) on any non-zero exit, which at a monthly cadence is the
-monthly reminder.
+AUTO tier only** and logs the rest as `owner action:`. **Weekly**, because that tier
+empties job folders and package caches, which refill in days, and because the
+free-space check is only worth something if it speaks before the disk is full. Any run that could not run or measured nothing exits **2**, a finished-job or
+scratch sweep reported as SKIPPED included; a sweep that does not
+converge, or leaves free space under the floor the wrapper owns, exits 1; an
+unreadable free-space figure exits 2. A run pushes once through `notifier.sh` (job
+name, exit code, cause words and a number of GB, never a path) on any non-zero exit.
 The exceptions are the refusals for a missing `push-text.sh` or a missing notifier: they
-cannot push, so only vigie's job-unknown reports them and a silent month is not a clean one.
+cannot push, so only vigie's job-unknown reports them and a silent week is not a clean one.
+The plist is versioned at `scripts/launchd/` and installed by copy. Its PATH carries
+`claude` (without it the finished-job sweep cannot tell what is alive and is
+skipped), fnm's `aliases/default`, and Homebrew for `uv` and `pnpm`. **What holds a
+git repository is never deleted**, only reported: judging whether its work also
+lived elsewhere was tried and lost data (ignored files, borrowed objects,
+submodules of a linked worktree, an origin under `/private/tmp`), so do not
+reintroduce it. A folder with a file or a working directory open in it (`lsof`) is
+left alone, and the job, the sessions and the folder are checked again immediately
+before each removal.
 
 **`usage-watch`** — guards on `curl` and a uv-managed Python with a **fatal exit
 rather than a skip**, so a missing interpreter cannot be mistaken for a quiet week.
@@ -220,12 +232,12 @@ timeout live in the script; nothing calls the model when no memory is recent.
 Notifies through `notifier.sh` only on 1 or 2, counts only, never a proposed text.
 
 **`setup-watch`** — weekly health sheet for the Claude Code setup itself, via
-`setup-watch.sh`; it proposes and applies nothing. It watches three things, each
+`setup-watch.sh`; it proposes and applies nothing. It watches four things, each
 because it fails without a sound: the **login expiry** (an expired OAuth login
 turns every `claude -p` job into `Not logged in` at once), the **unreviewed
 CHANGELOG versions** (upstream changes land in `settings.json`, hooks and
-frontmatter semantics without anyone being told), and the **scheduled jobs
-failing**. LaunchAgent for the keychain reason, as every `claude` caller. **No model
+frontmatter semantics without anyone being told), the **scheduled jobs
+failing**, and the **backups whose last copy is too old**. LaunchAgent for the keychain reason, as every `claude` caller. **No model
 in v1**: it is a delta and a list, and the model stage is revisited only after a
 few sheets have been treated by hand, together with a generic propositions tab —
 deferred because the verbs do not share a meaning (a portrait edit is mechanical,
@@ -247,7 +259,17 @@ different reasons: `portrait` (1 means a proposal was written, not a failure) an
 `setup-watch` itself (its 1 restates findings already listed, so counting it makes
 every finding re-report itself the following week). The marker lives in `state/`,
 which is not backed up: losing it gives exit 2 `repère absent` until re-seeded,
-the honest failure. The script owns the threshold, the timeouts and the item cap.
+the honest failure. The script owns the thresholds, the timeouts and the item cap.
+**A backup is judged on the age of its last copy, never on its last exit code**: away
+from home a run exits 1 and that is accepted. So do not widen `jobs-inventory.sh` to
+the `local.*` agents to "fix" their absence there; it reports exit codes. A snapshot
+that missed files still dates the last copy: treating it as a failure cried
+wolf over a few evicted iCloud files. What it missed is a separate line, information
+until the count is large, and counted on the uploader's lines too because Kopia
+writes its total only after maintenance. The iCloud Drive copy is dated on its two Drive
+passes, with Photos and the off-site mirror judged apart, from their first
+unsuccessful attempt since the last success: counting from the success nagged after a week away. Logs that cannot be read, or
+do not go back far enough to say "never", are unknown.
 
 **`vigie-refresh`** — its script lives in a project repo, like `devlog-collect`'s
 and the tool `graphe.sh` launches, so `/sync-setup` covers none of them and each

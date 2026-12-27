@@ -36,10 +36,10 @@ Browse the files, understand the patterns, and build your own version. The [phil
 
 This system was built for a very specific situation — here's how to adapt it to yours.
 
-**If you have 1-3 apps:** You don't need half of this. Drop `portfolio-audit` — it exists because I have 10+ repos to keep in sync. Keep the `implementer` and `troubleshooter` agents, the escalation cascade in the global `CLAUDE.md`, and the two blocking hooks. That alone is a massive upgrade over bare Claude Code.
+**If you have 1-3 apps:** You don't need half of this. Drop `/tech-debt` — it exists because I have 10+ repos to keep in sync. Keep the `implementer` and `troubleshooter` agents, the escalation cascade in the global `CLAUDE.md`, and the two blocking hooks. That alone is a massive upgrade over bare Claude Code.
 
 **If you work in a team:** The escalation rules still apply — they're about AI behavior, not team size. The `implementer`/`troubleshooter` split actually maps well to teams where juniors implement and seniors review. The memory system needs thought, though — per-developer or shared? I haven't solved that one.
 
 **If you have a different stack:** My skills are specific to my projects. Throw them out and write your own. The architecture (commands → agents → skills + hooks) doesn't care what language you write in.
 
-**If you use a monorepo:** The `portfolio-audit` agent and `/tech-debt` assume separate repos. You'd need monorepo-aware versions. Everything else works as-is.
+**If you use a monorepo:** `/tech-debt` assumes separate repos. You'd need a monorepo-aware version. Everything else works as-is.
