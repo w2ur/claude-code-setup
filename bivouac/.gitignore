@@ -1,0 +1,12 @@
+.build/
+build/
+*.app
+.DS_Store
+.claude/agent-memory/
+.claude/agent-memory-local/
+.claude/worktrees/
+.env*
+captures/
+scene/pages/
+scene/work/out/
+scene/landscapes/*/make/out/

@@ -1054,3 +1054,17 @@ def test_a_skipped_source_the_guide_cannot_parse_does_not_stop_the_sync(tmp_path
     sync.run_sync(source, {**config, "skip": ["commands/hush.md"]})
 
     assert "hush" not in (repo / "docs" / "workflow-guide.html").read_text(encoding="utf-8")
+
+
+def test_a_signed_folder_may_sign_and_say_nothing_else():
+    """Its signature passes there and only there; any other name on the same line is still caught."""
+    names, signed = ["zelie", "privapp"], {"app/": [r"\bdev\.zelie\.app\b", r"(?<=by )Zelie\b"]}
+    for line in ["<string>dev.zelie.app</string>", "Made with care by Zelie"]:
+        assert sync.audit_text("app/x.swift", line, names, signed) == [], line
+        assert sync.audit_text("skills/x.md", line, names, signed) != [], line
+        assert sync.audit_text("app/x.swift", f"{line} privapp", names, signed) != [], line
+    assert sync.audit_text("app/x.swift", "/Users/zelie/app", names, signed) != []
+
+
+def test_the_audit_reads_swift_and_property_lists():
+    assert {"*.swift", "*.plist"} <= set(sync.AUDIT_EXTENSIONS)

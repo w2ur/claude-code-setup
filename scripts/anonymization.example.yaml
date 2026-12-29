@@ -70,6 +70,12 @@ patterns:
   # flag it — an address is not a credential.
   '\b[A-Za-z0-9._%+-]+@(?![A-Za-z0-9.-]*example\.)[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b': '{email}'
 
+# A folder that is not synced and names its author on purpose: the exact strings
+# the audit sets aside there, and nowhere else. The rest of each line is read.
+audit_signed:
+  'your-app/':
+    - '\bdev\.yoursite\.app\b'
+
 audit_patterns:
   - 'your-gh-user'
   - 'yoursite\.dev'

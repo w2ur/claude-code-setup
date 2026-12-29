@@ -79,14 +79,18 @@ def load_config(config_path: Path) -> dict:
     # does not compile would otherwise crash later with a traceback, and an
     # uncaught exception exits 1: the code that means "the audit found a leak".
     shapes = {"replacements": dict, "file_map": dict, "patterns": dict, "skip": list, "audit_patterns": list,
-              "extra_files": dict}
+              "extra_files": dict, "audit_signed": dict}
     for key, kind in shapes.items():
         value = config.get(key)
         required = key in ("replacements", "file_map")
         if (value is None and required) or (value is not None and not isinstance(value, kind)):
             log.error("Config key '%s' must be a %s, got %s", key, kind.__name__, type(value).__name__)
             sys.exit(2)
-    for pattern in [*(config.get("audit_patterns") or []), *(config.get("patterns") or {})]:
+    signed = config.get("audit_signed") or {}
+    if not all(isinstance(folder, str) and folder.endswith("/") and isinstance(some, list) for folder, some in signed.items()):
+        log.error("Config key 'audit_signed' must map folders, each ending with '/', to lists of regexes")
+        sys.exit(2)
+    for pattern in [*(config.get("audit_patterns") or []), *(config.get("patterns") or {}), *sum(signed.values(), [])]:
         try:
             re.compile(pattern)
         except (re.error, TypeError) as exc:
@@ -586,6 +590,8 @@ def git_visible_files() -> set[str] | None:
 AUDIT_EXTENSIONS = (
     "*.md", "*.html", "*.yml", "*.yaml", "*.sh", "*.json", "*.py", "*.ts", "*.tsx",
     "*.mjs", "*.cjs", "*.js",
+    # bivouac/ is an app: Swift sources, its property list, its licence.
+    "*.swift", "*.plist", "LICENSE",
 )
 
 
@@ -600,13 +606,19 @@ class AuditError(RuntimeError):
     """The audit found a pattern that must not reach the public repo."""
 
 
-def audit_text(rel: str, content: str, audit_patterns: list[str]) -> list[str]:
+def audit_text(rel: str, content: str, audit_patterns: list[str], signed: dict | None = None) -> list[str]:
     """One warning per (line, pattern) hit in `content`, named by `rel`.
 
-    Each line is read as written and with its string escapes decoded.
+    Each line is read as written and with its string escapes decoded. `signed`
+    (the config's `audit_signed`) maps a folder that is not synced, and names its
+    author on purpose, to the exact strings set aside there. The rest of the line
+    is still read: exempting the folder would let any other name pass unread.
     """
+    signatures = [s for folder, some in (signed or {}).items() if rel.startswith(folder) for s in some]
     warnings: list[str] = []
     for i, line in enumerate(content.splitlines(), 1):
+        for signature in signatures:
+            line = re.sub(signature, "", line)
         views = {line, _ESCAPE.sub(_escaped_char, line)}
         for pattern in audit_patterns:
             if any(re.search(pattern, view, re.IGNORECASE) for view in views):
@@ -618,7 +630,7 @@ def _audit_exempt(rel: str) -> bool:
     return rel in AUDIT_FIXTURE_ALLOWLIST or rel in AUDIT_ALLOWLIST
 
 
-def audit_files(target_dir: Path, audit_patterns: list[str]) -> list[str]:
+def audit_files(target_dir: Path, audit_patterns: list[str], signed: dict | None = None) -> list[str]:
     """Check all synced files for patterns that should not survive anonymization.
 
     Returns a list of warning strings.
@@ -645,7 +657,7 @@ def audit_files(target_dir: Path, audit_patterns: list[str]) -> list[str]:
         except (OSError, UnicodeDecodeError):
             continue
 
-        warnings.extend(audit_text(str(rel), content, audit_patterns))
+        warnings.extend(audit_text(str(rel), content, audit_patterns, signed))
 
     return warnings
 
@@ -1048,7 +1060,7 @@ def run_sync(
     if not dry_run and audit_patterns:
         log.info("")
         log.info("Running post-sync audit...")
-        warnings = audit_files(REPO_ROOT, audit_patterns)
+        warnings = audit_files(REPO_ROOT, audit_patterns, config.get("audit_signed"))
         if warnings:
             report_audit(warnings, "the repo")
         else:
@@ -1116,7 +1128,7 @@ def run_audit_only(config: dict) -> None:
         raise ConfigError("no audit_patterns defined in the config: nothing to audit against")
 
     log.info("Running audit on existing files...")
-    warnings = audit_files(REPO_ROOT, audit_patterns)
+    warnings = audit_files(REPO_ROOT, audit_patterns, config.get("audit_signed"))
     if warnings:
         log.warning("AUDIT WARNINGS (%d):", len(warnings))
         for w in warnings:

@@ -204,11 +204,12 @@ show them in full.
 
 ## Adapting to your setup
 
-The `anonymization.yaml` has four sections:
+The `anonymization.yaml` has these sections:
 
 - **`replacements`**: Exact string replacements. Add your real app names, URLs, domains, and people here. Longer strings are applied first automatically.
 - **`patterns`**: Regex patterns for catch-all rules (e.g., home directory paths).
 - **`audit_patterns`**: Patterns the audit gate refuses (case-insensitive) — anything matching stops the sync. Pick coined or unambiguous terms: a common word keeps the gate permanently red.
+- **`audit_signed`**: Optional. For a folder that is not synced and names its author on purpose (here `bivouac/`), the exact strings the audit sets aside there. End each regex so that it cannot match the start of a longer name.
 - **`skip`**: Directories/files in `~/.claude/` to ignore entirely. Also the place to protect an owner-maintained repo file that happens to sit under a synced root (`hooks/README.md`), since a `file_map` glob would otherwise make it a sync destination and overwrite it.
 - **`file_map`**: What to copy and where to put it.
 

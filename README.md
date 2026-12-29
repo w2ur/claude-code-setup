@@ -28,7 +28,7 @@ The rest of the story is in [docs/story.md](docs/story.md).
 
 Everything here is about writing code. I run other Claude Code automation that isn't, and none of it is published, deliberately: those plugins, their skills, and the scripts that drive them are excluded at the source, and the sync script refuses to publish a file that carries them. If you spot a reference to something that isn't in this repo, that's why. What you see is the whole of the code-facing half, not a sample of a larger whole.
 
-- **No application code.** Just configuration.
+- **One application.** [Bivouac](bivouac/), the menu-bar app I watch my sessions with, because two of these mods feed it. The rest is configuration.
 - **No personal data.** Public apps are mentioned by name (they're live on the internet anyway). Private apps, personal URLs, and paths are anonymized.
 - **Not a universal solution.** This works for me. Parts of it will work for you. All of it, probably not — and that's fine.
 
@@ -105,6 +105,12 @@ You type a command; it dispatches agents; agents load skills; hooks guard the wr
 
 </details>
 
+## Bivouac, the menu-bar app
+
+A tent in the Mac's menu bar that lights up when a Claude Code session is waiting for you, and a window with one tent per session, the usage limits, the open tasks, and the documents and notes your sessions wrote. You can answer a question or a permission from it.
+
+It is a personal tool with real limits: built from source, its interface in French, Ghostty as its only terminal, and never yet installed on another Mac than mine. They are listed at the top of [bivouac/INSTALL.md](bivouac/INSTALL.md#known-limits). The code is MIT; its landscapes, made from my photographs, are not.
+
 ## Quick start
 
 Requirements: `jq`, `uv` (with a managed Python), `git`, Node with `npm`, and `gh` for some helper scripts. Then, to copy the whole system:
@@ -158,7 +164,7 @@ Local change: I removed the canned greeting block from `apple-design`; the other
 
 ## License
 
-[MIT](LICENSE), by [William Revah](https://william.revah.paris) — copy, adapt, share. Attribution appreciated but not required.
+[MIT](LICENSE), by [William Revah](https://william.revah.paris) — copy, adapt, share. Attribution appreciated but not required. One exception: the images of Bivouac are reserved, see [bivouac/LICENSE](bivouac/LICENSE).
 
 ---
 
