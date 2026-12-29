@@ -408,6 +408,13 @@ design: it is a backup, not a history. 03:47 is after `dev-snapshot` and well
 before the 05:xx model jobs. Ends every run with one summary line, for
 the same log-age reason as `dev-snapshot`.
 
+**`midas-alertes`** — turns the alerts the public my-trading-app repository files as issues
+into tasks of the owner's list, and closes them. The watch itself runs on GitHub, so a
+sleeping Mac delays the news and loses nothing. **No key and no `gh`**: the repository is
+public, and only issues filed by its own bot count, since anyone may open one. **An
+issue's words are never copied** into a task: each text is a fixed sentence of the
+script. Exit 1 has already put the task on the list, hence the `vigie` line.
+
 **`midas-ohlcv-bridge`** (retired 2026-09-04) — the last of the quota-outage
 bridges, and the only scheduled job that ever wrote to a remote. It outlived the
 reset on purpose: while my-trading-app main carried a required status check, hosted

@@ -9,6 +9,7 @@ How the pieces fit together, and why each one is shaped the way it is. The READM
 │                    You type a command                     │
 │         /cleanup  /new-app  /tech-debt  /sync-setup       │
 │   /model-review  /ship-plan  /design-audit  /setup-watch  │
+│   /portrait                                               │
 └─────────────────────────────┬─────────────────────────────┘
                               │
                               ▼
@@ -51,10 +52,9 @@ How the pieces fit together, and why each one is shaped the way it is. The READM
 │  panel ────────── /panel     the right panel, one tab each│
 │  context-bar ──── context window as a grid of squares     │
 │  usage-forecast ─ 5h / 7d as a race; fan-out guard        │
-│  portrait ─────── /portrait  the owner portrait as a bust │
+│  fleet ────────── /fleet     each subagent as a boat      │
 │  plan-progress ── /plans     plans running or stalled     │
-│  doc-view ─────── /docs      markdown Claude just wrote   │
-│  desk ─────────── /desk      all sessions, one task list  │
+│  bivouac ──────── one task list, shown by the Bivouac app │
 └───────────────────────────────────────────────────────────┘
 ```
 
@@ -106,10 +106,9 @@ A mod is a plugin of function hooks: a small TypeScript module that hooks into C
 - **panel** (`/panel`): toggles the right panel; every other mod below joins it as a tab, and all tabs open at one shared width so switching never resizes the dock. List it last in `CLAUDE_CODE_PLUGIN_DIRS`.
 - **context-bar** (Context tab): the context window as a 20x20 grid of squares, one colour per `/context` category, with the autocompact threshold and buffer marked; MCP tools, skills, memory files and agents open under their legend row on click; a labelled history that marks compactions. A one-line band above the prompt while the tab is closed.
 - **usage-forecast** (Limits tab): each rate-limit window drawn as a race — your usage as a runner against an even-pace ghost, a camp where you land at reset or a crash into the limit, the fan-out threshold as a hurdle, then the same in plain sentences (the 7-day window names the date it fills). Toasts at 80% and 95%. Its fan-out guard asks before any Workflow and before the second Agent of a turn past 85% of the 5-hour window or 90% of the 7-day one, or when the 5-hour window is projected full before reset.
-- **portrait** (`/portrait`, Portrait tab): the owner portrait drawn as a bust filled with its own text (the bust is the size gauge; pending propositions show as ghost letters), every memory as a coloured square in date order, 30 days of activity, and pending propositions.
+- **fleet** (`/fleet`, Fleet tab): every subagent of this session as a boat on a lake at night. The hull says the model, what happens aboard says what it is doing, and the pointer opens a card. It opens when agents set out and closes once they are all home.
 - **plan-progress** (`/plans`, Plans tab): the plans being executed and those that stalled, read from the execution ledgers; writes nothing.
-- **doc-view** (`/docs`, Docs tab): every markdown file Claude writes in the session, rendered as it lands, with a list of the earlier ones.
-- **desk** (`/desk`, Desk tab): every session on this machine as a tent in a camp under a mountain — who waits for an answer, what runs, the account limits. It also registers the shared list of open tasks, and asks once when a turn ends on a "Waiting on you" block that the list never heard of.
+- **bivouac** (no tab): registers the shared list of open tasks, and asks once when a turn ends on a "Waiting on you" block that the list never heard of. The list is shown by the app in [`bivouac/`](../bivouac/), which also reads the limits that `usage-forecast` leaves.
 
 Each mod carries its own tests (`claude plugin test mods/<name>`).
 

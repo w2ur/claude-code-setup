@@ -3,8 +3,8 @@ name: "Claude Code Setup"
 tagline_fr: "Mon workflow Claude Code, anonymisé et documenté."
 tagline_en: "My Claude Code workflow, anonymized and documented."
 about_en: "Claude Code hooks, agents and commands for running 10+ personal apps without babysitting every diff — MIT, hooks included."
-facts_fr: "8 commandes, 3 agents, 10 skills, 5 hooks et 7 mods."
-facts_en: "8 commands, 3 agents, 10 skills, 5 hooks and 7 mods."
+facts_fr: "9 commandes, 3 agents, 10 skills, 5 hooks, 6 mods et une app Mac."
+facts_en: "9 commands, 3 agents, 10 skills, 5 hooks, 6 mods and a Mac app."
 -->
 
 # Claude Code Setup
@@ -39,7 +39,7 @@ You type a command; it dispatches agents; agents load skills; hooks guard the wr
 [![A tour of the workflow guide: the bug-fix scenario, then the agents and skills, hooks and mods tabs, then the switch to French](docs/media/workflow-guide-tour.gif)](https://w2ur.github.io/claude-code-setup/workflow-guide.html)
 
 <details>
-<summary><strong>Commands (8)</strong> — entry points that orchestrate everything</summary>
+<summary><strong>Commands (9)</strong> — entry points that orchestrate everything</summary>
 
 | Command | What it does | When to use it |
 |---------|-------------|----------------|
@@ -51,6 +51,7 @@ You type a command; it dispatches agents; agents load skills; hooks guard the wr
 | `/tech-debt` | Monthly triage → deep review → auto-fix | Monthly health check |
 | `/sync-setup` | Sync this repo from live `~/.claude/` config (anonymize + audit) | After workflow changes |
 | `/setup-watch` | Reviews the weekly setup-watch sheet: failing jobs, login expiry, unreviewed Claude Code changelog entries mapped to this setup | When the Thursday sheet lands |
+| `/portrait` | Reads the monthly proposition for the owner portrait with its owner, then applies all, some or none of it | When the monthly job has left a sheet |
 
 </details>
 
@@ -93,15 +94,14 @@ You type a command; it dispatches agents; agents load skills; hooks guard the wr
 </details>
 
 <details>
-<summary><strong>Mods (7)</strong> — TypeScript hooks into Claude Code itself</summary>
+<summary><strong>Mods (6)</strong> — TypeScript hooks into Claude Code itself</summary>
 
 - **panel** (`/panel`): the right panel; every other mod joins it as a tab
 - **context-bar**: the context window as a grid of squares, one colour per category
 - **usage-forecast** (`/limits`): each rate-limit window as a race, plus the fan-out guard
-- **portrait** (`/portrait`): the owner portrait drawn as a bust filled with its own text
+- **fleet** (`/fleet`): every subagent of the session as a boat on a lake at night; its hull says the model, what happens aboard says what it is doing
 - **plan-progress** (`/plans`): plans being executed and plans that stalled, read from the execution ledgers; writes nothing
-- **doc-view** (`/docs`): every markdown file Claude writes in the session, rendered in a tab as it lands; a list brings back earlier ones
-- **desk** (`/desk`): every session as a tent in one camp: who waits for an answer, what runs, the account limits and the shared task list, which a turn may not end without updating
+- **bivouac**: one list of open tasks shared by every session, which the [Bivouac](bivouac/) app shows; a turn may not end on a "Waiting on you" block the list never heard of
 
 </details>
 

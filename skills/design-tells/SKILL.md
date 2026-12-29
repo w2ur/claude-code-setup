@@ -10,9 +10,11 @@ The short rule lives in `~/.claude/CLAUDE.md` (Design defaults). This skill hold
 the full trap list behind it, each pattern with why it reads as a model
 default and what to do instead.
 
-**Why a named list and not "avoid the AI look".** Without a direction, Opus 5.5
-falls back on a few default styles. A generic "avoid the AI look" only swaps one
-default for another; naming the pattern is what works.
+**Why a named list and not "avoid the AI look".** Without a direction, a model
+falls back on a few default styles, and they change with the model: section 1 is
+what Opus 5.5 and Fable 5.2 reach for, section 1 bis what Opus 5.6 does. A
+generic "avoid the AI look" only swaps one default for another; naming the
+pattern is what works.
 
 Source: the three research strands of workflow `wf_10b4186b-05c` (2026-09-18, the
 hub's `the-portfolio` redesign): **A** state of the art, **B** a site without
@@ -46,14 +48,31 @@ audience, and wait for approval. Never pick one silently.
 
 ## 1. Opus 5.5 defaults — named by the migration guide, plus the pairing that comes with them
 
+Opus 5.6 showed none of these in a small test (2026-12-27: 8 briefs with no
+direction, one page each). Fable 5.2 still did on 2026-11-10. The list stays for
+every model.
+
 | id | trap | why it reads as a default | instead | detector |
 |---|---|---|---|---|
-| G1 | A cream / off-white page ground: any near-white tinted warm — ivory, flour, paper, parchment, linen, sand, bone (`#F4F1EA`, `#F6F1E4`, `#FAF7F0`…). The trap on its own, whatever the accent or type; renaming the shade or dropping the terracotta does not leave the family | The first ground Opus 5.5 reaches for when nothing is specified; the migration guide names it by itself, not only inside a cluster | A neutral or cool white, a dark ground, or a saturated field taken from the subject. If a warm light ground seems right, say so in the proposal and let the owner choose it — never land on it by default | `cream-palette` |
+| G1 | A cream / off-white page ground: any near-white tinted warm — ivory, flour, paper, parchment, linen, sand, bone (`#F4F1EA`, `#F6F1E4`, `#FAF7F0`…). The trap on its own, whatever the accent or type; renaming the shade or dropping the terracotta does not leave the family | The first ground Opus 5.5 and Fable 5.2 reach for when nothing is specified; the migration guide names it by itself, not only inside a cluster | A neutral or cool white, a dark ground, or a saturated field taken from the subject (not the ready-made one of O1). If a warm light ground seems right, say so in the proposal and let the owner choose it — never land on it by default | `cream-palette` |
 | A0 | The "warm AI" cluster: cream ground near `#F4F1EA`, large display serif often italic for emphasis, terracotta / rust accent | Named verbatim by 2025-26 criticism (Chayka: "beige- and cream-colored backgrounds, rusty orange-hued accents", "large serif typefaces, italicized and highlighted") | A ground chosen from the subject. If cream is the project's identity, drop the companions (italic emphasis, rust accent) — the cluster is what gets recognised, not one colour | `cream-palette` · `italic-serif-display` |
 | A2 | One serif italic word carrying all the emotion of the headline; its corollaries: the three-word tagline, the noun fragment, "Not X. Just Y.", em-dashes everywhere | The signature writing tic of generated pages | A headline that states something specific, set in one style. Emphasis through wording, not a switched face | `aphoristic-cadence` |
 | A3 | Tracked-out capital eyebrow above every section ("01 — ABOUT", "SELECTED WORK") | Named by Chayka as a tell; the numbering implies an order the content does not have | Section heads that say what the section is. Number only a real sequence (steps, chapters) | `kicker-above-heading` · `numbered-section-labels` · `hero-eyebrow-chip` |
 | A4 | Card grid with a monospace label in the top corner; pill badges ("Preview", "Coming Soon", "Available for work"); bento grid; one border radius everywhere (16px); uniform spacing everywhere | These four together are enough to date a page | Status as text in the flow; a radius and spacing scale that varies with the element's role; square or plain buttons unless the brief asks for pills | — |
 | A1 | The over-read pairing: a "characterful" display serif (Fraunces, Instrument Serif, Playfair, Cormorant) + Inter for body | Among the most-deployed Google Fonts; it promises refinement everyone already delivers | Pick type for the content's register and check it against the pairing; one family used well beats a fashionable pair | `overused-font` |
+
+## 1 bis. Opus 5.6 defaults — seen in the 2026-12-27 test
+
+Small sample: 8 briefs, one page each without this skill and one with it. A
+habit counted here is a reason to choose on purpose, not a ban on the colour or
+the device.
+
+| id | trap | why it reads as a default | instead | detector |
+|---|---|---|---|---|
+| O1 | The flat colour field on screen one: navy, deep green, sky blue or yellow edge to edge, then full-width flat bands, often down to a dark footer | 5 pages of 8 without this skill, 7 of 8 with it: banning cream pushes the model here, whatever the subject | Say which fact of the subject the colour comes from; if navy or green would suit the neighbour's site as well, choose again. A page can also stand on one ground | — |
+| O2 | One warm yellow accent (`#FFD23F`, `#FFD42E`, `#FFCB1F`…) | 10 pages of 16, from a bakery to an invoice screen | An accent drawn from the subject, or none | — |
+| O3 | Typefaces that only Apple devices carry, named first in the stack: DIN Alternate, Avenir Next, Seravek, Gill Sans, Futura, Optima | 11 pages of 16. The page looks composed on the owner's Mac and falls back to another face for most visitors | A font the page serves itself, or a plain system stack chosen as such; look at the page once with the fallback | — |
+| O4 | The drawing, chart or small simulator that fills screen one (boat seen from above, bridge in elevation, slider for the tide) | On all 16 pages of the test, once as pure ornament. Often the best idea on it, but the same idea each time | Keep it when it answers what this visitor came for; otherwise put that answer first | — |
 
 ## 2. Look and layout (strands A and B)
 

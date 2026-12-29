@@ -1,0 +1,1 @@
+{ "name": "bivouac", "version": "0.2.0", "description": "The open_tasks tool: one list of open tasks shared by every session, which the Bivouac app shows. A turn cannot end on a \"Waiting on you\" block the list never heard of", "types": "./types/index.d.ts" }

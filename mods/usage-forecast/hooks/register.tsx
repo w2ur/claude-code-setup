@@ -130,8 +130,8 @@ async function observeAll($: EngineInterface, limits: readonly SessionRateLimit[
   return views
 }
 
-// The desk mod draws the account's limits in every session, idle ones too, so
-// each reading is left where all of them can read it. The last writer wins: a
+// The Bivouac app draws the account's limits, so each reading is left where it
+// can read it. The last writer wins: a
 // reading is made when the engine reports it, so the last is the newest.
 async function share($: EngineInterface, views: readonly UsageWindowView[], now: number): Promise<void> {
   const home = await $.env.get('HOME')
@@ -358,23 +358,11 @@ export const register: Register = on => {
     return answer
   })
 
-  // /desk opens and closes that same pane on its own.
-  on('command.run', { command: 'desk' }, async ($, e, next) => {
-    const answer = await next(e)
-    if (typeof answer.text === 'string' && answer.text.startsWith('Desk')) {
-      isPanelUp = answer.text !== 'Desk closed.'
-      await $.store.set('isPanelUp', isPanelUp).catch(() => undefined)
-      $.ui.invalidate('ui.render')
-    }
-
-    return answer
-  })
-
-  // Desk closed by hand: nothing draws the limits any more, the band does.
+  // Closed by hand: nothing draws the limits any more, the band does.
   on('ui.close', async ($, e, next) => {
-    if (e.id === PANE && e.origin.kind === 'person') await $.store.set('paneOpen', false).catch(() => undefined)
-    if (e.id === 'desk' && e.origin.kind === 'person') {
+    if (e.id === PANE && e.origin.kind === 'person') {
       isPanelUp = false
+      await $.store.set('paneOpen', false).catch(() => undefined)
       await $.store.set('isPanelUp', false).catch(() => undefined)
       $.ui.invalidate('ui.render')
     }
@@ -385,7 +373,9 @@ export const register: Register = on => {
   on('command.run', { command: 'limits' }, async $ => {
     if (await isPaneOpen($)) {
       await $.ui.close({ id: PANE })
+      isPanelUp = false
       await $.store.set('paneOpen', false).catch(() => undefined)
+      await $.store.set('isPanelUp', false).catch(() => undefined)
 
       return { text: 'Limits closed.' }
     }

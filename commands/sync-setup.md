@@ -29,6 +29,9 @@ carries the full syntax.
 Owner-maintained files are the exception and are never synced: `README.md`,
 `docs/`, `hooks/README.md`, `claude-scripts/README.md`, root-level files.
 
+`bivouac/`, the menu-bar app, is another exception: its own repository writes it,
+never `~/.claude/` and never a hand edit (Step 1b).
+
 ## Step 1: Run sync.py
 
 ```bash
@@ -55,7 +58,18 @@ private region, a replacement or a `skip` entry in the gitignored config) and
 re-run. `--dry-run` runs the same audit, so it exits 1 on a hit too. Never
 reach for `--allow-audit-warnings` without reading every hit with the owner.
 
-## Step 2: Verify stale-file cleanup
+## Step 1b: Refresh Bivouac
+
+```bash
+git -C ~/Dev/bivouac status --short --branch && ~/Dev/bivouac/share.sh ~/Dev/claude-code-setup
+```
+
+It replaces `bivouac/` with the last commit of the checkout, less what its
+`.gitattributes` keeps out; it exits 2 when either side has uncommitted work. Run it only
+from `main`. When `git diff --stat -- bivouac` shows a change, run `bivouac/test.sh`, and
+check that no private repository is named: the audit cannot know that an ordinary word
+is one.
+
 
 `sync.py` prunes orphans: any file under a synced root
 (`commands/`, `agents/`, `skills/`, `hooks/`, `mods/`, `claude-scripts/`) whose live
@@ -75,7 +89,7 @@ Read `~/Dev/claude-code-setup/README.md` and verify these match reality:
 2. **Agents count** in `<summary><strong>Agents (N)</strong>` — count files in `~/.claude/agents/*.md`
 3. **Skills count** in `<summary><strong>Skills (N)</strong>` — count files matching `~/.claude/skills/*/SKILL.md`, excluding any skill directory that contains an `UPSTREAM.md` (vendored third-party copies: credited in README "Third-party skills I use", never published, never counted; `skills/synced/` nests deeper and is never published either)
 4. **Hooks count** in `<summary><strong>Hooks (N)</strong>` — count `~/.claude/hooks/*/hook.sh`, one per hook. This counts every hook shipped on disk, including one registered only per repository (`stop-tests`); `generate_workflow_guide.py` lists only the hooks registered in the global `settings.json`, so the guide can show fewer. Not `hooks/**/*.sh`: that also counts `hooks/lib/`, which holds shared helpers, not hooks
-   **Mods count** in `<summary><strong>Mods (N)</strong>` — count `~/.claude/mods/*/.claude-plugin/plugin.json`, one per mod, the same glob `generate_workflow_guide.py` uses (a folder without a manifest is not a mod)
+   **Mods count** in `<summary><strong>Mods (N)</strong>` — count `~/.claude/mods/*/.claude-plugin/plugin.json`, one per mod, the same glob `generate_workflow_guide.py` uses (a folder without a manifest is not a mod, and one that `skip` leaves out is not published, so not counted)
 4b. **README pitch block** — `facts_fr` / `facts_en` in the `<!-- portfolio … -->` comment at the top of README.md
    restate the same counts in prose ("N commandes, N agents, N hooks…").
    They are not covered by the `<summary>` checks above and have rotted before.

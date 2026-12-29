@@ -100,4 +100,4 @@ threshold: read the number there, never restate it here.
 
 The monthly consolidation (`portrait-consolide.sh`) only **proposes** changes drawn
 from the month's auto-memories; it never writes the portrait. The owner applies or
-dismisses each proposal from `/portrait`, where the size check runs after the write.
+dismisses each proposal with the `/portrait` command, which runs the size check after the write.

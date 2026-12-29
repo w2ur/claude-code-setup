@@ -6,8 +6,8 @@
 # It proposes and never writes the portrait. The portrait is imported into every
 # session, so a wrong fact in it misleads every session at once; an unattended
 # model must not be the one to put it there. The owner reads the proposal in the
-# /portrait pane and applies or dismisses it there (`/portrait tout`,
-# `/portrait applique`, `/portrait ecarte`), where portrait-check.sh guards the size after each write.
+# Bivouac app and applies or dismisses it with the /portrait command, where
+# portrait-check.sh guards the size after each write.
 # This script only ever writes $ETAT/proposition-<date>.md.
 #
 # Run by the LaunchAgent com.example.portrait, never by cron: `claude -p` reads

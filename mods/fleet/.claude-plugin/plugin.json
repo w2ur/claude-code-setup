@@ -1,0 +1,1 @@
+{ "name": "fleet", "version": "0.3.0", "description": "The Fleet tab of /panel: every subagent of this session is a boat on a lake at night, its hull says the model, what happens aboard says what it is doing, and the pointer on it opens a card. It opens when agents set out and closes once they are all home; /fleet opens or closes it by hand", "types": "./types/index.d.ts" }
